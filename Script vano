@@ -8,9 +8,11 @@ local Window = Library:CreateWindow({
 
 local Tab_Main = Window:AddTab("Main")
 local Tab_Visual = Window:AddTab("Visual")
+local Tab_Config = Window:AddTab("Config")
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
 local LocalPlayer = Players.LocalPlayer
 local Camera = workspace.CurrentCamera
 
@@ -276,10 +278,13 @@ Players.PlayerRemoving:Connect(function(player)
     Highlights[player] = nil
 end)
 
+-- Хранилище элементов UI для синхронизации при загрузке конфига
+local Controls = {}
+
 -- Hitbox Features
 Tab_Main:AddSection("Hitbox Features")
 
-Tab_Main:AddToggle({
+Controls.HitboxActive = Tab_Main:AddToggle({
     Title = "Включить Хитбокс",
     Default = false,
     Callback = function(Value)
@@ -287,7 +292,7 @@ Tab_Main:AddToggle({
     end
 })
 
-Tab_Main:AddSlider({
+Controls.HitboxSize = Tab_Main:AddSlider({
     Title = "Размер Хитбокса (0 = Минимум)",
     Min = 0,
     Max = 300,
@@ -301,7 +306,7 @@ Tab_Main:AddSlider({
 -- ESP Global
 Tab_Visual:AddSection("ESP Global")
 
-Tab_Visual:AddToggle({
+Controls.ESPEnabled = Tab_Visual:AddToggle({
     Title = "ESP Включить",
     Default = false,
     Callback = function(Value)
@@ -312,7 +317,7 @@ Tab_Visual:AddToggle({
 -- Визуальные элементы
 Tab_Visual:AddSection("Визуальные элементы")
 
-Tab_Visual:AddToggle({
+Controls.ShowOutline = Tab_Visual:AddToggle({
     Title = "ESP Обводка (Wallhack)",
     Default = false,
     Callback = function(Value)
@@ -320,7 +325,7 @@ Tab_Visual:AddToggle({
     end
 })
 
-Tab_Visual:AddToggle({
+Controls.ShowBoxes = Tab_Visual:AddToggle({
     Title = "Показывать Боксы (Box)",
     Default = true,
     Callback = function(Value)
@@ -328,7 +333,7 @@ Tab_Visual:AddToggle({
     end
 })
 
-Tab_Visual:AddToggle({
+Controls.ShowTracers = Tab_Visual:AddToggle({
     Title = "Показывать Трассеры",
     Default = true,
     Callback = function(Value)
@@ -336,7 +341,7 @@ Tab_Visual:AddToggle({
     end
 })
 
-Tab_Visual:AddToggle({
+Controls.ShowHealth = Tab_Visual:AddToggle({
     Title = "Показывать Полосу Здоровья",
     Default = true,
     Callback = function(Value)
@@ -347,7 +352,7 @@ Tab_Visual:AddToggle({
 -- Отображение Информации (Текст)
 Tab_Visual:AddSection("Отображение Информации (Текст)")
 
-Tab_Visual:AddToggle({
+Controls.ShowNames = Tab_Visual:AddToggle({
     Title = "Имена Игроков",
     Default = true,
     Callback = function(Value)
@@ -355,7 +360,7 @@ Tab_Visual:AddToggle({
     end
 })
 
-Tab_Visual:AddToggle({
+Controls.ShowDistance = Tab_Visual:AddToggle({
     Title = "Дистанция",
     Default = true,
     Callback = function(Value)
@@ -363,7 +368,7 @@ Tab_Visual:AddToggle({
     end
 })
 
-Tab_Visual:AddToggle({
+Controls.ShowHealthPercent = Tab_Visual:AddToggle({
     Title = "Здоровье в %",
     Default = true,
     Callback = function(Value)
@@ -371,7 +376,7 @@ Tab_Visual:AddToggle({
     end
 })
 
-Tab_Visual:AddToggle({
+Controls.ShowPlayerState = Tab_Visual:AddToggle({
     Title = "Состояние (Alive/Dead)",
     Default = true,
     Callback = function(Value)
@@ -382,10 +387,207 @@ Tab_Visual:AddToggle({
 -- Настройки Обводки
 Tab_Visual:AddSection("Настройки Обводки")
 
-Tab_Visual:AddToggle({
+Controls.UseTeamColor = Tab_Visual:AddToggle({
     Title = "Цвет Обводки по Команде",
     Default = ESP.UseTeamColor,
     Callback = function(Value)
         ESP.UseTeamColor = Value
+    end
+})
+
+--// Система конфигов (Сохранить / Загрузить / Удалить + название)
+local ConfigFolder = "RS_HOME_Configs"
+local ConfigName = "default"
+
+local function hasFileAPI()
+    return (writefile and readfile and isfile and makefolder and isfolder and delfile) and true or false
+end
+
+local function sanitizeConfigName(name)
+    local cleaned = tostring(name or ""):gsub("[\\/:*?\"<>|]", ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if cleaned == "" then
+        return "default"
+    end
+    return cleaned
+end
+
+local function getConfigPath(name)
+    return ConfigFolder .. "/" .. sanitizeConfigName(name) .. ".json"
+end
+
+local function ensureConfigFolder()
+    if not hasFileAPI() then return false end
+    local ok = pcall(function()
+        if not isfolder(ConfigFolder) then
+            makefolder(ConfigFolder)
+        end
+    end)
+    return ok
+end
+
+local function collectConfigData()
+    return {
+        HitboxActive = Controls.HitboxActive and Controls.HitboxActive:Get() or IsHitboxActive,
+        HitboxSize = Controls.HitboxSize and Controls.HitboxSize:Get() or HitboxPartSize,
+        ESPEnabled = Controls.ESPEnabled and Controls.ESPEnabled:Get() or ESP.Enabled,
+        ShowOutline = Controls.ShowOutline and Controls.ShowOutline:Get() or ESP.ShowOutline,
+        ShowBoxes = Controls.ShowBoxes and Controls.ShowBoxes:Get() or ESP.ShowBoxes,
+        ShowTracers = Controls.ShowTracers and Controls.ShowTracers:Get() or ESP.ShowTracers,
+        ShowHealth = Controls.ShowHealth and Controls.ShowHealth:Get() or ESP.ShowHealth,
+        ShowNames = Controls.ShowNames and Controls.ShowNames:Get() or ESP.ShowNames,
+        ShowDistance = Controls.ShowDistance and Controls.ShowDistance:Get() or ESP.ShowDistance,
+        ShowHealthPercent = Controls.ShowHealthPercent and Controls.ShowHealthPercent:Get() or ESP.ShowHealthPercent,
+        ShowPlayerState = Controls.ShowPlayerState and Controls.ShowPlayerState:Get() or ESP.ShowPlayerState,
+        UseTeamColor = Controls.UseTeamColor and Controls.UseTeamColor:Get() or ESP.UseTeamColor
+    }
+end
+
+local function applyConfigData(data)
+    if type(data) ~= "table" then return end
+
+    if data.HitboxSize ~= nil and Controls.HitboxSize then
+        Controls.HitboxSize:Set(tonumber(data.HitboxSize) or HitboxPartSize, false)
+    end
+    if data.HitboxActive ~= nil and Controls.HitboxActive then
+        Controls.HitboxActive:Set(not not data.HitboxActive, false)
+    end
+    if data.ESPEnabled ~= nil and Controls.ESPEnabled then
+        Controls.ESPEnabled:Set(not not data.ESPEnabled, false)
+    end
+    if data.ShowOutline ~= nil and Controls.ShowOutline then
+        Controls.ShowOutline:Set(not not data.ShowOutline, false)
+    end
+    if data.ShowBoxes ~= nil and Controls.ShowBoxes then
+        Controls.ShowBoxes:Set(not not data.ShowBoxes, false)
+    end
+    if data.ShowTracers ~= nil and Controls.ShowTracers then
+        Controls.ShowTracers:Set(not not data.ShowTracers, false)
+    end
+    if data.ShowHealth ~= nil and Controls.ShowHealth then
+        Controls.ShowHealth:Set(not not data.ShowHealth, false)
+    end
+    if data.ShowNames ~= nil and Controls.ShowNames then
+        Controls.ShowNames:Set(not not data.ShowNames, false)
+    end
+    if data.ShowDistance ~= nil and Controls.ShowDistance then
+        Controls.ShowDistance:Set(not not data.ShowDistance, false)
+    end
+    if data.ShowHealthPercent ~= nil and Controls.ShowHealthPercent then
+        Controls.ShowHealthPercent:Set(not not data.ShowHealthPercent, false)
+    end
+    if data.ShowPlayerState ~= nil and Controls.ShowPlayerState then
+        Controls.ShowPlayerState:Set(not not data.ShowPlayerState, false)
+    end
+    if data.UseTeamColor ~= nil and Controls.UseTeamColor then
+        Controls.UseTeamColor:Set(not not data.UseTeamColor, false)
+    end
+end
+
+Tab_Config:AddSection("Название конфига")
+
+local ConfigStatusLabel = Tab_Config:AddLabel("Текущий конфиг: " .. ConfigName)
+
+-- В твоей библиотеке нет готового AddInput, поэтому создаём поле ввода TextBox внутри вкладки Config
+local nameRow = Instance.new("Frame")
+nameRow.Size = UDim2.new(1, 0, 0, 38)
+nameRow.BackgroundColor3 = Color3.fromRGB(34, 34, 46)
+nameRow.BorderSizePixel = 0
+nameRow.Parent = Tab_Config.Page
+
+local nameCorner = Instance.new("UICorner")
+nameCorner.CornerRadius = UDim.new(0, 8)
+nameCorner.Parent = nameRow
+
+local nameBox = Instance.new("TextBox")
+nameBox.Size = UDim2.new(1, -20, 1, 0)
+nameBox.Position = UDim2.fromOffset(10, 0)
+nameBox.BackgroundTransparency = 1
+nameBox.PlaceholderText = "Введите название конфига (например: legit)"
+nameBox.Text = ConfigName
+nameBox.TextColor3 = Color3.fromRGB(240, 240, 250)
+nameBox.PlaceholderColor3 = Color3.fromRGB(150, 150, 170)
+nameBox.Font = Enum.Font.GothamMedium
+nameBox.TextSize = 13
+nameBox.TextXAlignment = Enum.TextXAlignment.Left
+nameBox.ClearTextOnFocus = false
+nameBox.Parent = nameRow
+
+nameBox.FocusLost:Connect(function()
+    ConfigName = sanitizeConfigName(nameBox.Text)
+    nameBox.Text = ConfigName
+    ConfigStatusLabel:Set("Выбран конфиг: " .. ConfigName)
+end)
+
+Tab_Config:AddSection("Действия")
+
+Tab_Config:AddButton({
+    Title = "Сохранить конфиг",
+    Callback = function()
+        ConfigName = sanitizeConfigName(nameBox.Text)
+        nameBox.Text = ConfigName
+        if not ensureConfigFolder() then
+            ConfigStatusLabel:Set("Ошибка: экзекутор не поддерживает файловую систему")
+            return
+        end
+        local path = getConfigPath(ConfigName)
+        local ok, err = pcall(function()
+            writefile(path, HttpService:JSONEncode(collectConfigData()))
+        end)
+        if ok then
+            ConfigStatusLabel:Set("Сохранено: " .. ConfigName .. ".json")
+        else
+            ConfigStatusLabel:Set("Ошибка сохранения: " .. tostring(err))
+        end
+    end
+})
+
+Tab_Config:AddButton({
+    Title = "Загрузить конфиг",
+    Callback = function()
+        ConfigName = sanitizeConfigName(nameBox.Text)
+        nameBox.Text = ConfigName
+        if not hasFileAPI() then
+            ConfigStatusLabel:Set("Ошибка: экзекутор не поддерживает файловую систему")
+            return
+        end
+        local path = getConfigPath(ConfigName)
+        if not isfile(path) then
+            ConfigStatusLabel:Set("Конфиг не найден: " .. ConfigName)
+            return
+        end
+        local ok, decoded = pcall(function()
+            return HttpService:JSONDecode(readfile(path))
+        end)
+        if ok and type(decoded) == "table" then
+            applyConfigData(decoded)
+            ConfigStatusLabel:Set("Загружено: " .. ConfigName)
+        else
+            ConfigStatusLabel:Set("Ошибка чтения конфига")
+        end
+    end
+})
+
+Tab_Config:AddButton({
+    Title = "Удалить конфиг",
+    Callback = function()
+        ConfigName = sanitizeConfigName(nameBox.Text)
+        nameBox.Text = ConfigName
+        if not hasFileAPI() then
+            ConfigStatusLabel:Set("Ошибка: экзекутор не поддерживает файловую систему")
+            return
+        end
+        local path = getConfigPath(ConfigName)
+        if not isfile(path) then
+            ConfigStatusLabel:Set("Нечего удалять, конфиг не найден: " .. ConfigName)
+            return
+        end
+        local ok, err = pcall(function()
+            delfile(path)
+        end)
+        if ok then
+            ConfigStatusLabel:Set("Удалён конфиг: " .. ConfigName)
+        else
+            ConfigStatusLabel:Set("Ошибка удаления: " .. tostring(err))
+        end
     end
 })
