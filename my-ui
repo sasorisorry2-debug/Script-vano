@@ -1,0 +1,368 @@
+--// Своя UI-библиотека: окно, вкладки, toggle, slider, button, label
+--// Работает на ПК и мобильных. Тема меняется в таблице Theme.
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local CoreGui = game:GetService("CoreGui")
+
+local LocalPlayer = Players.LocalPlayer
+
+local Theme = {
+    Bg      = Color3.fromRGB(16, 16, 22),
+    Panel   = Color3.fromRGB(24, 24, 32),
+    Element = Color3.fromRGB(34, 34, 46),
+    Accent  = Color3.fromRGB(120, 95, 255),
+    Text    = Color3.fromRGB(240, 240, 250),
+    SubText = Color3.fromRGB(150, 150, 170),
+    Font    = Enum.Font.GothamMedium,
+    FontBold = Enum.Font.GothamBold,
+}
+
+--// Утилиты
+local function tween(obj, props, t)
+    TweenService:Create(obj, TweenInfo.new(t or 0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props):Play()
+end
+
+local function make(class, props, children)
+    local obj = Instance.new(class)
+    local parent = props.Parent
+    props.Parent = nil
+    for k, v in pairs(props) do obj[k] = v end
+    for _, c in ipairs(children or {}) do c.Parent = obj end
+    obj.Parent = parent
+    return obj
+end
+
+local function corner(r) return make("UICorner", {CornerRadius = UDim.new(0, r)}) end
+local function stroke(color, th, tr)
+    return make("UIStroke", {Color = color, Thickness = th or 1, Transparency = tr or 0, ApplyStrokeMode = Enum.ApplyStrokeMode.Border})
+end
+local function padding(p)
+    return make("UIPadding", {PaddingTop = UDim.new(0, p), PaddingBottom = UDim.new(0, p), PaddingLeft = UDim.new(0, p), PaddingRight = UDim.new(0, p)})
+end
+
+local function getParent()
+    local ok, gui = pcall(function() return gethui and gethui() or CoreGui end)
+    if ok and gui then return gui end
+    return LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local function makeDraggable(handle, target, onClick)
+    local dragging, moved, dragStart, startPos, dragInput = false, false, nil, nil, nil
+
+    handle.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging, moved = true, false
+            dragStart, startPos = input.Position, target.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                    if not moved and onClick then onClick() end
+                end
+            end)
+        end
+    end)
+
+    handle.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            dragInput = input
+        end
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and input == dragInput then
+            local d = input.Position - dragStart
+            if d.Magnitude > 6 then moved = true end
+            target.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+        end
+    end)
+end
+
+--// Библиотека
+local Library = {}
+Library.__index = Library
+
+function Library:CreateWindow(cfg)
+    cfg = cfg or {}
+    local self = setmetatable({}, Library)
+    self.Tabs = {}
+    self.ActiveTab = nil
+
+    local parent = getParent()
+    local old = parent:FindFirstChild("CustomUI")
+    if old then old:Destroy() end
+
+    local gui = make("ScreenGui", {Name = "CustomUI", ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, Parent = parent})
+    self.Gui = gui
+
+    local viewport = workspace.CurrentCamera.ViewportSize
+    local w = math.min(540, viewport.X - 40)
+    local h = math.min(380, viewport.Y - 40)
+
+    local main = make("Frame", {
+        Name = "Main", Size = UDim2.fromOffset(w, h),
+        Position = UDim2.new(0.5, -w / 2, 0.5, -h / 2),
+        BackgroundColor3 = Theme.Bg, BorderSizePixel = 0, ClipsDescendants = true, Parent = gui,
+    }, {corner(12), stroke(Theme.Accent, 1.2, 0.5)})
+    self.Main = main
+
+    -- Верхняя панель
+    local top = make("Frame", {Size = UDim2.new(1, 0, 0, 40), BackgroundColor3 = Theme.Panel, BorderSizePixel = 0, Parent = main})
+    make("TextLabel", {
+        Size = UDim2.new(1, -90, 1, 0), Position = UDim2.fromOffset(14, 0), BackgroundTransparency = 1,
+        Text = cfg.Title or "Menu", TextColor3 = Theme.Text, Font = Theme.FontBold, TextSize = 15,
+        TextXAlignment = Enum.TextXAlignment.Left, Parent = top,
+    })
+    make("TextLabel", {
+        Size = UDim2.new(1, -90, 1, 0), Position = UDim2.fromOffset(14, 0), BackgroundTransparency = 1,
+        Text = "", Parent = top,
+    })
+
+    local closeBtn = make("TextButton", {
+        Size = UDim2.fromOffset(28, 28), Position = UDim2.new(1, -36, 0.5, -14),
+        BackgroundColor3 = Theme.Element, Text = "–", TextColor3 = Theme.Text,
+        Font = Theme.FontBold, TextSize = 16, AutoButtonColor = false, Parent = top,
+    }, {corner(8)})
+    closeBtn.MouseEnter:Connect(function() tween(closeBtn, {BackgroundColor3 = Theme.Accent}) end)
+    closeBtn.MouseLeave:Connect(function() tween(closeBtn, {BackgroundColor3 = Theme.Element}) end)
+
+    makeDraggable(top, main)
+
+    -- Боковая панель вкладок
+    local sidebar = make("ScrollingFrame", {
+        Size = UDim2.new(0, 130, 1, -40), Position = UDim2.fromOffset(0, 40),
+        BackgroundColor3 = Theme.Panel, BorderSizePixel = 0, ScrollBarThickness = 0,
+        AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), Parent = main,
+    }, {
+        padding(8),
+        make("UIListLayout", {Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder}),
+    })
+    self.Sidebar = sidebar
+
+    -- Область страниц
+    local pages = make("Frame", {
+        Size = UDim2.new(1, -130, 1, -40), Position = UDim2.fromOffset(130, 40),
+        BackgroundTransparency = 1, Parent = main,
+    })
+    self.Pages = pages
+
+    -- Показать/скрыть
+    local visible = true
+    local fullSize = main.Size
+    function self:Toggle()
+        visible = not visible
+        if visible then
+            main.Visible = true
+            main.Size = UDim2.fromOffset(fullSize.X.Offset * 0.9, fullSize.Y.Offset * 0.9)
+            tween(main, {Size = fullSize}, 0.2)
+        else
+            main.Visible = false
+        end
+    end
+    closeBtn.MouseButton1Click:Connect(function() self:Toggle() end)
+
+    UserInputService.InputBegan:Connect(function(input, gp)
+        if not gp and input.KeyCode == (cfg.ToggleKey or Enum.KeyCode.RightShift) then
+            self:Toggle()
+        end
+    end)
+
+    -- Плавающая кнопка (для телефонов)
+    local fab = make("TextButton", {
+        Size = UDim2.fromOffset(52, 52), Position = UDim2.new(0, 14, 0.45, 0),
+        BackgroundColor3 = Theme.Panel, Text = cfg.ButtonText or "UI", TextColor3 = Theme.Text,
+        Font = Theme.FontBold, TextSize = 15, AutoButtonColor = false, Parent = gui,
+    }, {corner(26), stroke(Theme.Accent, 1.5)})
+    makeDraggable(fab, fab, function() self:Toggle() end)
+
+    function self:Destroy() gui:Destroy() end
+
+    return self
+end
+
+function Library:AddTab(name)
+    local window = self
+    local tab = {}
+
+    local btn = make("TextButton", {
+        Size = UDim2.new(1, 0, 0, 34), BackgroundColor3 = Theme.Element, BackgroundTransparency = 1,
+        Text = name, TextColor3 = Theme.SubText, Font = Theme.Font, TextSize = 14,
+        AutoButtonColor = false, Parent = self.Sidebar,
+    }, {corner(8)})
+
+    local page = make("ScrollingFrame", {
+        Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0,
+        ScrollBarThickness = 3, ScrollBarImageColor3 = Theme.Accent,
+        AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(),
+        Visible = false, Parent = self.Pages,
+    }, {
+        padding(10),
+        make("UIListLayout", {Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder}),
+    })
+
+    local function select()
+        for _, t in ipairs(window.Tabs) do
+            t.Page.Visible = false
+            tween(t.Button, {BackgroundTransparency = 1, TextColor3 = Theme.SubText})
+        end
+        page.Visible = true
+        tween(btn, {BackgroundTransparency = 0, TextColor3 = Theme.Text})
+    end
+
+    btn.MouseButton1Click:Connect(select)
+    tab.Button, tab.Page = btn, page
+    table.insert(self.Tabs, tab)
+    if #self.Tabs == 1 then select() end
+
+    -- Базовый контейнер элемента
+    local function row(height)
+        return make("Frame", {Size = UDim2.new(1, 0, 0, height or 38), BackgroundColor3 = Theme.Element, BorderSizePixel = 0, Parent = page}, {corner(8)})
+    end
+
+    function tab:AddSection(text)
+        make("TextLabel", {
+            Size = UDim2.new(1, 0, 0, 20), BackgroundTransparency = 1, Text = string.upper(text),
+            TextColor3 = Theme.Accent, Font = Theme.FontBold, TextSize = 12,
+            TextXAlignment = Enum.TextXAlignment.Left, Parent = page,
+        })
+    end
+
+    function tab:AddLabel(text)
+        local f = row(32)
+        local l = make("TextLabel", {
+            Size = UDim2.new(1, -20, 1, 0), Position = UDim2.fromOffset(10, 0), BackgroundTransparency = 1,
+            Text = text, TextColor3 = Theme.SubText, Font = Theme.Font, TextSize = 13,
+            TextXAlignment = Enum.TextXAlignment.Left, Parent = f,
+        })
+        return {Set = function(_, t) l.Text = t end}
+    end
+
+    function tab:AddButton(opts)
+        local b = make("TextButton", {
+            Size = UDim2.new(1, 0, 0, 38), BackgroundColor3 = Theme.Element, Text = opts.Title or "Button",
+            TextColor3 = Theme.Text, Font = Theme.Font, TextSize = 14, AutoButtonColor = false, Parent = page,
+        }, {corner(8)})
+        b.MouseEnter:Connect(function() tween(b, {BackgroundColor3 = Theme.Accent}) end)
+        b.MouseLeave:Connect(function() tween(b, {BackgroundColor3 = Theme.Element}) end)
+        b.MouseButton1Click:Connect(function()
+            if opts.Callback then task.spawn(opts.Callback) end
+        end)
+    end
+
+    function tab:AddToggle(opts)
+        local state = opts.Default or false
+        local f = row(38)
+        make("TextLabel", {
+            Size = UDim2.new(1, -70, 1, 0), Position = UDim2.fromOffset(12, 0), BackgroundTransparency = 1,
+            Text = opts.Title or "Toggle", TextColor3 = Theme.Text, Font = Theme.Font, TextSize = 14,
+            TextXAlignment = Enum.TextXAlignment.Left, Parent = f,
+        })
+        local track = make("Frame", {
+            Size = UDim2.fromOffset(40, 20), Position = UDim2.new(1, -52, 0.5, -10),
+            BackgroundColor3 = Theme.Bg, Parent = f,
+        }, {corner(10)})
+        local knob = make("Frame", {
+            Size = UDim2.fromOffset(14, 14), Position = UDim2.fromOffset(3, 3),
+            BackgroundColor3 = Theme.SubText, Parent = track,
+        }, {corner(7)})
+        local click = make("TextButton", {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", Parent = f})
+
+        local obj = {}
+        local function render()
+            tween(track, {BackgroundColor3 = state and Theme.Accent or Theme.Bg})
+            tween(knob, {Position = state and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3),
+                         BackgroundColor3 = state and Theme.Text or Theme.SubText})
+        end
+        function obj:Set(v, silent)
+            state = v
+            render()
+            if not silent and opts.Callback then task.spawn(opts.Callback, state) end
+        end
+        function obj:Get() return state end
+        click.MouseButton1Click:Connect(function() obj:Set(not state) end)
+        render()
+        return obj
+    end
+
+    function tab:AddSlider(opts)
+        local min, max = opts.Min or 0, opts.Max or 100
+        local step = opts.Step or 1
+        local value = math.clamp(opts.Default or min, min, max)
+        local f = row(52)
+        make("TextLabel", {
+            Size = UDim2.new(1, -80, 0, 24), Position = UDim2.fromOffset(12, 4), BackgroundTransparency = 1,
+            Text = opts.Title or "Slider", TextColor3 = Theme.Text, Font = Theme.Font, TextSize = 14,
+            TextXAlignment = Enum.TextXAlignment.Left, Parent = f,
+        })
+        local valLabel = make("TextLabel", {
+            Size = UDim2.fromOffset(60, 24), Position = UDim2.new(1, -72, 0, 4), BackgroundTransparency = 1,
+            Text = tostring(value), TextColor3 = Theme.SubText, Font = Theme.Font, TextSize = 13,
+            TextXAlignment = Enum.TextXAlignment.Right, Parent = f,
+        })
+        local bar = make("Frame", {
+            Size = UDim2.new(1, -24, 0, 6), Position = UDim2.new(0, 12, 1, -14),
+            BackgroundColor3 = Theme.Bg, Parent = f,
+        }, {corner(3)})
+        local fill = make("Frame", {Size = UDim2.fromScale(0, 1), BackgroundColor3 = Theme.Accent, Parent = bar}, {corner(3)})
+
+        local obj = {}
+        local function setValue(v, silent)
+            v = math.clamp(math.floor((v - min) / step + 0.5) * step + min, min, max)
+            value = v
+            valLabel.Text = tostring(v)
+            tween(fill, {Size = UDim2.fromScale((v - min) / (max - min), 1)}, 0.08)
+            if not silent and opts.Callback then task.spawn(opts.Callback, v) end
+        end
+        function obj:Set(v, silent) setValue(v, silent) end
+        function obj:Get() return value end
+
+        local dragging = false
+        local function fromInput(input)
+            local rel = math.clamp((input.Position.X - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
+            setValue(min + rel * (max - min))
+        end
+        bar.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                dragging = true
+                page.ScrollingEnabled = false
+                fromInput(input)
+            end
+        end)
+        UserInputService.InputChanged:Connect(function(input)
+            if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+                fromInput(input)
+            end
+        end)
+        UserInputService.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                dragging = false
+                page.ScrollingEnabled = true
+            end
+        end)
+        setValue(value, true)
+        return obj
+    end
+
+    return tab
+end
+
+--// ===== Пример использования =====
+local Window = Library:CreateWindow({
+    Title = "My Menu",
+    ButtonText = "UI",
+    ToggleKey = Enum.KeyCode.RightShift,
+})
+
+local Home = Window:AddTab("Главная")
+Home:AddSection("Пример")
+Home:AddToggle({Title = "Переключатель", Default = false, Callback = function(v) print("toggle:", v) end})
+Home:AddSlider({Title = "Слайдер", Min = 0, Max = 100, Default = 50, Callback = function(v) print("slider:", v) end})
+Home:AddButton({Title = "Кнопка", Callback = function() print("click") end})
+
+local Settings = Window:AddTab("Настройки")
+Settings:AddSection("Интерфейс")
+Settings:AddLabel("RightShift или кнопка UI — скрыть/показать")
+Settings:AddButton({Title = "Закрыть меню", Callback = function() Window:Destroy() end})
+
+return Library
