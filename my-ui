@@ -6,6 +6,7 @@ local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local CoreGui = game:GetService("CoreGui")
 local HttpService = game:GetService("HttpService")
+local RunService = game:GetService("RunService")
 
 local function fsReady()
     return (writefile and readfile and isfile and isfolder and makefolder and listfiles and delfile) and true or false
@@ -31,6 +32,19 @@ local Theme = {
     FontBold = Enum.Font.GothamBold,
 }
 
+local Presets = {
+    Hacker = {
+        Bg      = Color3.fromRGB(6, 10, 8),
+        Panel   = Color3.fromRGB(10, 18, 14),
+        Element = Color3.fromRGB(14, 26, 20),
+        Accent  = Color3.fromRGB(0, 255, 140),
+        Text    = Color3.fromRGB(200, 255, 225),
+        SubText = Color3.fromRGB(90, 160, 120),
+        Font    = Enum.Font.Code,
+        FontBold = Enum.Font.Code,
+    },
+}
+
 --// Утилиты
 local function tween(obj, props, t)
     TweenService:Create(obj, TweenInfo.new(t or 0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props):Play()
@@ -52,6 +66,16 @@ local function stroke(color, th, tr)
 end
 local function padding(p)
     return make("UIPadding", {PaddingTop = UDim.new(0, p), PaddingBottom = UDim.new(0, p), PaddingLeft = UDim.new(0, p), PaddingRight = UDim.new(0, p)})
+end
+
+local function neon(obj)
+    local st = make("UIStroke", {
+        Color = Theme.Accent, Thickness = 1.5, Transparency = 1,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = obj,
+    })
+    obj.MouseEnter:Connect(function() tween(st, {Transparency = 0.2, Thickness = 2}) end)
+    obj.MouseLeave:Connect(function() tween(st, {Transparency = 1, Thickness = 1.5}) end)
+    return st
 end
 
 local function getParent()
@@ -97,6 +121,9 @@ Library.__index = Library
 
 function Library:CreateWindow(cfg)
     cfg = cfg or {}
+    if cfg.Preset and Presets[cfg.Preset] then
+        for k, v in pairs(Presets[cfg.Preset]) do Theme[k] = v end
+    end
     if cfg.Accent then Theme.Accent = cfg.Accent end
     local self = setmetatable({}, Library)
     self.Tabs = {}
@@ -119,14 +146,39 @@ function Library:CreateWindow(cfg)
         Name = "Main", Size = UDim2.fromOffset(w, h),
         Position = UDim2.new(0.5, -w / 2, 0.5, -h / 2),
         BackgroundColor3 = Theme.Bg, BorderSizePixel = 0, ClipsDescendants = true, Parent = gui,
-    }, {corner(12), stroke(Theme.Accent, 1.2, 0.5)})
+    }, {corner(12), stroke(Theme.Accent, 1, 0.75)})
     self.Main = main
+
+    if cfg.Laser ~= false then
+        local laser = make("Frame", {
+            Size = UDim2.new(1, -4, 1, -4), Position = UDim2.fromOffset(2, 2),
+            BackgroundTransparency = 1, ZIndex = 50, Active = false, Parent = main,
+        }, {corner(10)})
+        local ls = stroke(Theme.Accent, 2, 0)
+        ls.Parent = laser
+        local grad = make("UIGradient", {
+            Transparency = NumberSequence.new({
+                NumberSequenceKeypoint.new(0, 1),
+                NumberSequenceKeypoint.new(0.4, 1),
+                NumberSequenceKeypoint.new(0.5, 0),
+                NumberSequenceKeypoint.new(0.51, 1),
+                NumberSequenceKeypoint.new(1, 1),
+            }),
+            Parent = ls,
+        })
+        self._laserConn = RunService.RenderStepped:Connect(function(dt)
+            if main.Visible then
+                grad.Rotation = (grad.Rotation + dt * (cfg.LaserSpeed or 160)) % 360
+            end
+        end)
+    end
 
     -- Верхняя панель
     local top = make("Frame", {Size = UDim2.new(1, 0, 0, 40), BackgroundColor3 = Theme.Panel, BorderSizePixel = 0, Parent = main})
     make("TextLabel", {
         Size = UDim2.new(1, -90, 1, 0), Position = UDim2.fromOffset(14, 0), BackgroundTransparency = 1,
         Text = cfg.Title or "Menu", TextColor3 = Theme.Text, Font = Theme.FontBold, TextSize = 15,
+        TextStrokeColor3 = Theme.Accent, TextStrokeTransparency = 0.75,
         TextXAlignment = Enum.TextXAlignment.Left, Parent = top,
     })
     make("TextLabel", {
@@ -201,7 +253,10 @@ function Library:CreateWindow(cfg)
     })})
     self.ToastHolder = holder
 
-    function self:Destroy() gui:Destroy() end
+    function self:Destroy()
+        if self._laserConn then self._laserConn:Disconnect() end
+        gui:Destroy()
+    end
 
     return self
 end
@@ -219,6 +274,10 @@ function Library:AddTab(name)
         Text = name, TextColor3 = Theme.SubText, Font = Theme.Font, TextSize = 14,
         AutoButtonColor = false, Parent = self.Sidebar,
     }, {corner(8)})
+    local tabStroke = make("UIStroke", {
+        Color = Theme.Accent, Thickness = 1.5, Transparency = 1,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = btn,
+    })
 
     local page = make("ScrollingFrame", {
         Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0,
@@ -234,19 +293,23 @@ function Library:AddTab(name)
         for _, t in ipairs(window.Tabs) do
             t.Page.Visible = false
             tween(t.Button, {BackgroundTransparency = 1, TextColor3 = Theme.SubText})
+            tween(t.Stroke, {Transparency = 1})
         end
         page.Visible = true
-        tween(btn, {BackgroundTransparency = 0, TextColor3 = Theme.Text})
+        tween(btn, {BackgroundColor3 = Theme.Accent, BackgroundTransparency = 0.8, TextColor3 = Theme.Text})
+        tween(tabStroke, {Transparency = 0.15})
     end
 
     btn.MouseButton1Click:Connect(select)
-    tab.Button, tab.Page = btn, page
+    tab.Button, tab.Page, tab.Stroke = btn, page, tabStroke
     table.insert(self.Tabs, tab)
     if #self.Tabs == 1 then select() end
 
     -- Базовый контейнер элемента
     local function row(height)
-        return make("Frame", {Size = UDim2.new(1, 0, 0, height or 38), BackgroundColor3 = Theme.Element, BorderSizePixel = 0, Parent = page}, {corner(8)})
+        local f = make("Frame", {Size = UDim2.new(1, 0, 0, height or 38), BackgroundColor3 = Theme.Element, BorderSizePixel = 0, Parent = page}, {corner(8)})
+        neon(f)
+        return f
     end
 
     function tab:AddSection(text)
@@ -272,7 +335,8 @@ function Library:AddTab(name)
             Size = UDim2.new(1, 0, 0, 38), BackgroundColor3 = Theme.Element, Text = opts.Title or "Button",
             TextColor3 = Theme.Text, Font = Theme.Font, TextSize = 14, AutoButtonColor = false, Parent = page,
         }, {corner(8)})
-        b.MouseEnter:Connect(function() tween(b, {BackgroundColor3 = Theme.Accent}) end)
+        neon(b)
+        b.MouseEnter:Connect(function() tween(b, {BackgroundColor3 = Theme.Element:Lerp(Theme.Accent, 0.35)}) end)
         b.MouseLeave:Connect(function() tween(b, {BackgroundColor3 = Theme.Element}) end)
         b.MouseButton1Click:Connect(function()
             if opts.Callback then task.spawn(opts.Callback) end
@@ -297,8 +361,13 @@ function Library:AddTab(name)
         }, {corner(7)})
         local click = make("TextButton", {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", Parent = f})
 
+        local trackStroke = make("UIStroke", {
+            Color = Theme.Accent, Thickness = 1.5, Transparency = 1,
+            ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = track,
+        })
         local obj = {}
         local function render()
+            tween(trackStroke, {Transparency = state and 0.2 or 1})
             tween(track, {BackgroundColor3 = state and Theme.Accent or Theme.Bg})
             tween(knob, {Position = state and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3),
                          BackgroundColor3 = state and Theme.Text or Theme.SubText})
@@ -334,7 +403,7 @@ function Library:AddTab(name)
             Size = UDim2.new(1, -24, 0, 6), Position = UDim2.new(0, 12, 1, -14),
             BackgroundColor3 = Theme.Bg, Parent = f,
         }, {corner(3)})
-        local fill = make("Frame", {Size = UDim2.fromScale(0, 1), BackgroundColor3 = Theme.Accent, Parent = bar}, {corner(3)})
+        local fill = make("Frame", {Size = UDim2.fromScale(0, 1), BackgroundColor3 = Theme.Accent, Parent = bar}, {corner(3), stroke(Theme.Accent, 1.5, 0.5)})
 
         local obj = {}
         local function setValue(v, silent)
