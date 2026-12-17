@@ -395,12 +395,12 @@ Controls.UseTeamColor = Tab_Visual:AddToggle({
     end
 })
 
---// Система конфигов (Сохранить / Загрузить / Удалить + название)
+--// Система конфигов (Сохранить / Загрузить / Удалить / Выбор из списка)
 local ConfigFolder = "RS_HOME_Configs"
 local ConfigName = "default"
 
 local function hasFileAPI()
-    return (writefile and readfile and isfile and makefolder and isfolder and delfile) and true or false
+    return (writefile and readfile and isfile and makefolder and isfolder and delfile and listfiles) and true or false
 end
 
 local function sanitizeConfigName(name)
@@ -423,6 +423,31 @@ local function ensureConfigFolder()
         end
     end)
     return ok
+end
+
+local function listSavedConfigs()
+    if not hasFileAPI() or not ensureConfigFolder() then
+        return {}
+    end
+    local ok, files = pcall(function()
+        return listfiles(ConfigFolder)
+    end)
+    if not ok or type(files) ~= "table" then
+        return {}
+    end
+
+    local names = {}
+    for _, fullPath in ipairs(files) do
+        local fileName = tostring(fullPath):match("([^/\\]+)$") or tostring(fullPath)
+        if fileName:sub(-5):lower() == ".json" then
+            local cfgName = fileName:sub(1, -6)
+            if cfgName ~= "" then
+                table.insert(names, cfgName)
+            end
+        end
+    end
+    table.sort(names)
+    return names
 end
 
 local function collectConfigData()
@@ -487,7 +512,6 @@ Tab_Config:AddSection("Название конфига")
 
 local ConfigStatusLabel = Tab_Config:AddLabel("Текущий конфиг: " .. ConfigName)
 
--- В твоей библиотеке нет готового AddInput, поэтому создаём поле ввода TextBox внутри вкладки Config
 local nameRow = Instance.new("Frame")
 nameRow.Size = UDim2.new(1, 0, 0, 38)
 nameRow.BackgroundColor3 = Color3.fromRGB(34, 34, 46)
@@ -520,6 +544,31 @@ end)
 
 Tab_Config:AddSection("Действия")
 
+local refreshConfigList -- объявим заранее, чтобы вызывать из кнопок
+
+local function loadConfigByName(targetName)
+    ConfigName = sanitizeConfigName(targetName)
+    nameBox.Text = ConfigName
+    if not hasFileAPI() then
+        ConfigStatusLabel:Set("Ошибка: экзекутор не поддерживает файловую систему")
+        return
+    end
+    local path = getConfigPath(ConfigName)
+    if not isfile(path) then
+        ConfigStatusLabel:Set("Конфиг не найден: " .. ConfigName)
+        return
+    end
+    local ok, decoded = pcall(function()
+        return HttpService:JSONDecode(readfile(path))
+    end)
+    if ok and type(decoded) == "table" then
+        applyConfigData(decoded)
+        ConfigStatusLabel:Set("Загружен конфиг: " .. ConfigName)
+    else
+        ConfigStatusLabel:Set("Ошибка чтения конфига")
+    end
+end
+
 Tab_Config:AddButton({
     Title = "Сохранить конфиг",
     Callback = function()
@@ -535,6 +584,7 @@ Tab_Config:AddButton({
         end)
         if ok then
             ConfigStatusLabel:Set("Сохранено: " .. ConfigName .. ".json")
+            if refreshConfigList then refreshConfigList() end
         else
             ConfigStatusLabel:Set("Ошибка сохранения: " .. tostring(err))
         end
@@ -544,26 +594,7 @@ Tab_Config:AddButton({
 Tab_Config:AddButton({
     Title = "Загрузить конфиг",
     Callback = function()
-        ConfigName = sanitizeConfigName(nameBox.Text)
-        nameBox.Text = ConfigName
-        if not hasFileAPI() then
-            ConfigStatusLabel:Set("Ошибка: экзекутор не поддерживает файловую систему")
-            return
-        end
-        local path = getConfigPath(ConfigName)
-        if not isfile(path) then
-            ConfigStatusLabel:Set("Конфиг не найден: " .. ConfigName)
-            return
-        end
-        local ok, decoded = pcall(function()
-            return HttpService:JSONDecode(readfile(path))
-        end)
-        if ok and type(decoded) == "table" then
-            applyConfigData(decoded)
-            ConfigStatusLabel:Set("Загружено: " .. ConfigName)
-        else
-            ConfigStatusLabel:Set("Ошибка чтения конфига")
-        end
+        loadConfigByName(nameBox.Text)
     end
 })
 
@@ -586,8 +617,98 @@ Tab_Config:AddButton({
         end)
         if ok then
             ConfigStatusLabel:Set("Удалён конфиг: " .. ConfigName)
+            if refreshConfigList then refreshConfigList() end
         else
             ConfigStatusLabel:Set("Ошибка удаления: " .. tostring(err))
         end
     end
 })
+
+Tab_Config:AddSection("Сохранённые конфиги")
+
+local configListHolder = Instance.new("Frame")
+configListHolder.Name = "ConfigListHolder"
+configListHolder.Size = UDim2.new(1, 0, 0, 0)
+configListHolder.AutomaticSize = Enum.AutomaticSize.Y
+configListHolder.BackgroundTransparency = 1
+configListHolder.BorderSizePixel = 0
+configListHolder.Parent = Tab_Config.Page
+
+local configListLayout = Instance.new("UIListLayout")
+configListLayout.Padding = UDim.new(0, 6)
+configListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+configListLayout.Parent = configListHolder
+
+refreshConfigList = function()
+    for _, child in ipairs(configListHolder:GetChildren()) do
+        if child:IsA("GuiObject") then
+            child:Destroy()
+        end
+    end
+
+    if not hasFileAPI() then
+        local errLbl = Instance.new("TextLabel")
+        errLbl.Size = UDim2.new(1, 0, 0, 32)
+        errLbl.BackgroundColor3 = Color3.fromRGB(34, 34, 46)
+        errLbl.Text = "  Файловая система недоступна в экзекуторе"
+        errLbl.TextColor3 = Color3.fromRGB(150, 150, 170)
+        errLbl.Font = Enum.Font.GothamMedium
+        errLbl.TextSize = 13
+        errLbl.TextXAlignment = Enum.TextXAlignment.Left
+        errLbl.Parent = configListHolder
+        local c = Instance.new("UICorner")
+        c.CornerRadius = UDim.new(0, 8)
+        c.Parent = errLbl
+        return
+    end
+
+    local saved = listSavedConfigs()
+    if #saved == 0 then
+        local emptyLbl = Instance.new("TextLabel")
+        emptyLbl.Size = UDim2.new(1, 0, 0, 32)
+        emptyLbl.BackgroundColor3 = Color3.fromRGB(34, 34, 46)
+        emptyLbl.Text = "  Сохранённых конфигов пока нет"
+        emptyLbl.TextColor3 = Color3.fromRGB(150, 150, 170)
+        emptyLbl.Font = Enum.Font.GothamMedium
+        emptyLbl.TextSize = 13
+        emptyLbl.TextXAlignment = Enum.TextXAlignment.Left
+        emptyLbl.Parent = configListHolder
+        local c = Instance.new("UICorner")
+        c.CornerRadius = UDim.new(0, 8)
+        c.Parent = emptyLbl
+        return
+    end
+
+    for _, cfgName in ipairs(saved) do
+        local isSelected = (cfgName == ConfigName)
+        local btn = Instance.new("TextButton")
+        btn.Size = UDim2.new(1, 0, 0, 36)
+        btn.BackgroundColor3 = isSelected and Color3.fromRGB(120, 95, 255) or Color3.fromRGB(34, 34, 46)
+        btn.Text = (isSelected and "▸ " or "  ") .. cfgName
+        btn.TextColor3 = Color3.fromRGB(240, 240, 250)
+        btn.Font = Enum.Font.GothamMedium
+        btn.TextSize = 13
+        btn.TextXAlignment = Enum.TextXAlignment.Left
+        btn.AutoButtonColor = true
+        btn.Parent = configListHolder
+
+        local c = Instance.new("UICorner")
+        c.CornerRadius = UDim.new(0, 8)
+        c.Parent = btn
+
+        btn.MouseButton1Click:Connect(function()
+            loadConfigByName(cfgName)
+            refreshConfigList()
+        end)
+    end
+end
+
+Tab_Config:AddButton({
+    Title = "Обновить список конфигов",
+    Callback = function()
+        refreshConfigList()
+        ConfigStatusLabel:Set("Список конфигов обновлён")
+    end
+})
+
+refreshConfigList()
