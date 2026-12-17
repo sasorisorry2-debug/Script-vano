@@ -5,6 +5,18 @@ local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local CoreGui = game:GetService("CoreGui")
+local HttpService = game:GetService("HttpService")
+
+local function fsReady()
+    return (writefile and readfile and isfile and isfolder and makefolder and listfiles and delfile) and true or false
+end
+
+local function cleanName(n)
+    n = tostring(n or "")
+    n = n:gsub("[\\/:*?\"<>|%.]", "")
+    n = n:gsub("^%s+", ""):gsub("%s+$", "")
+    return n
+end
 
 local LocalPlayer = Players.LocalPlayer
 
@@ -88,6 +100,8 @@ function Library:CreateWindow(cfg)
     local self = setmetatable({}, Library)
     self.Tabs = {}
     self.ActiveTab = nil
+    self.Flags = {}
+    self.Folder = cfg.Folder or "CustomUI"
 
     local parent = getParent()
     local old = parent:FindFirstChild("CustomUI")
@@ -176,6 +190,16 @@ function Library:CreateWindow(cfg)
     }, {corner(26), stroke(Theme.Accent, 1.5)})
     makeDraggable(fab, fab, function() self:Toggle() end)
 
+    -- Уведомления
+    local holder = make("Frame", {
+        Size = UDim2.new(0, 250, 1, -20), Position = UDim2.new(1, -260, 0, 10),
+        BackgroundTransparency = 1, ZIndex = 10, Parent = gui,
+    }, {make("UIListLayout", {
+        Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder,
+        VerticalAlignment = Enum.VerticalAlignment.Bottom,
+    })})
+    self.ToastHolder = holder
+
     function self:Destroy() gui:Destroy() end
 
     return self
@@ -184,6 +208,10 @@ end
 function Library:AddTab(name)
     local window = self
     local tab = {}
+
+    local function register(opts, obj)
+        if opts.Flag then window.Flags[opts.Flag] = obj end
+    end
 
     local btn = make("TextButton", {
         Size = UDim2.new(1, 0, 0, 34), BackgroundColor3 = Theme.Element, BackgroundTransparency = 1,
@@ -282,6 +310,7 @@ function Library:AddTab(name)
         function obj:Get() return state end
         click.MouseButton1Click:Connect(function() obj:Set(not state) end)
         render()
+        register(opts, obj)
         return obj
     end
 
@@ -341,7 +370,297 @@ function Library:AddTab(name)
             end
         end)
         setValue(value, true)
+        register(opts, obj)
         return obj
+    end
+
+    function tab:AddTextbox(opts)
+        local f = row(38)
+        make("TextLabel", {
+            Size = UDim2.new(0.45, -12, 1, 0), Position = UDim2.fromOffset(12, 0), BackgroundTransparency = 1,
+            Text = opts.Title or "Text", TextColor3 = Theme.Text, Font = Theme.Font, TextSize = 14,
+            TextXAlignment = Enum.TextXAlignment.Left, Parent = f,
+        })
+        local box = make("TextBox", {
+            Size = UDim2.new(0.55, -18, 0, 26), Position = UDim2.new(0.45, 6, 0.5, -13),
+            BackgroundColor3 = Theme.Bg, Text = opts.Default or "", PlaceholderText = opts.Placeholder or "",
+            PlaceholderColor3 = Theme.SubText, TextColor3 = Theme.Text, Font = Theme.Font, TextSize = 13,
+            ClearTextOnFocus = false, Parent = f,
+        }, {corner(6)})
+
+        local obj = {}
+        function obj:Get() return box.Text end
+        function obj:Set(v, silent)
+            box.Text = tostring(v or "")
+            if not silent and opts.Callback then task.spawn(opts.Callback, box.Text) end
+        end
+        box.FocusLost:Connect(function()
+            if opts.Callback then task.spawn(opts.Callback, box.Text) end
+        end)
+        register(opts, obj)
+        return obj
+    end
+
+    function tab:AddDropdown(opts)
+        local options = opts.Options or {}
+        local value = opts.Default
+        local open = false
+        local ITEM_H, MAX_VISIBLE = 28, 5
+
+        local f = make("Frame", {
+            Size = UDim2.new(1, 0, 0, 38), BackgroundColor3 = Theme.Element, BorderSizePixel = 0,
+            ClipsDescendants = true, Parent = page,
+        }, {corner(8)})
+        make("TextLabel", {
+            Size = UDim2.new(0.5, -12, 0, 38), Position = UDim2.fromOffset(12, 0), BackgroundTransparency = 1,
+            Text = opts.Title or "Dropdown", TextColor3 = Theme.Text, Font = Theme.Font, TextSize = 14,
+            TextXAlignment = Enum.TextXAlignment.Left, Parent = f,
+        })
+        local current = make("TextLabel", {
+            Size = UDim2.new(0.5, -34, 0, 38), Position = UDim2.new(0.5, 0, 0, 0), BackgroundTransparency = 1,
+            Text = value and tostring(value) or "—", TextColor3 = Theme.SubText, Font = Theme.Font, TextSize = 13,
+            TextXAlignment = Enum.TextXAlignment.Right, TextTruncate = Enum.TextTruncate.AtEnd, Parent = f,
+        })
+        local arrow = make("TextLabel", {
+            Size = UDim2.fromOffset(20, 38), Position = UDim2.new(1, -26, 0, 0), BackgroundTransparency = 1,
+            Text = "+", TextColor3 = Theme.SubText, Font = Theme.FontBold, TextSize = 16, Parent = f,
+        })
+        local header = make("TextButton", {Size = UDim2.new(1, 0, 0, 38), BackgroundTransparency = 1, Text = "", Parent = f})
+        local list = make("ScrollingFrame", {
+            Position = UDim2.fromOffset(6, 40), Size = UDim2.new(1, -12, 0, 0), BackgroundTransparency = 1,
+            BorderSizePixel = 0, ScrollBarThickness = 2, ScrollBarImageColor3 = Theme.Accent,
+            AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), Parent = f,
+        }, {make("UIListLayout", {Padding = UDim.new(0, 2)})})
+
+        local obj = {}
+
+        local function setOpen(state)
+            open = state
+            arrow.Text = open and "–" or "+"
+            local lh = math.min(#options, MAX_VISIBLE) * (ITEM_H + 2)
+            list.Size = UDim2.new(1, -12, 0, lh)
+            tween(f, {Size = UDim2.new(1, 0, 0, open and (38 + lh + 8) or 38)})
+        end
+
+        local function rebuild()
+            for _, c in ipairs(list:GetChildren()) do
+                if c:IsA("TextButton") then c:Destroy() end
+            end
+            for _, name in ipairs(options) do
+                local b = make("TextButton", {
+                    Size = UDim2.new(1, 0, 0, ITEM_H), Text = tostring(name),
+                    BackgroundColor3 = (name == value) and Theme.Accent or Theme.Bg,
+                    TextColor3 = Theme.Text, Font = Theme.Font, TextSize = 13, AutoButtonColor = false, Parent = list,
+                }, {corner(6)})
+                b.MouseButton1Click:Connect(function() obj:Set(name) end)
+            end
+        end
+
+        function obj:Get() return value end
+        function obj:Set(v, silent)
+            value = v
+            current.Text = v ~= nil and tostring(v) or "—"
+            rebuild()
+            setOpen(false)
+            if not silent and opts.Callback then task.spawn(opts.Callback, v) end
+        end
+        function obj:SetOptions(newOptions)
+            options = newOptions or {}
+            rebuild()
+            if open then setOpen(true) end
+        end
+
+        header.MouseButton1Click:Connect(function() setOpen(not open) end)
+        rebuild()
+        register(opts, obj)
+        return obj
+    end
+
+    return tab
+end
+
+--// ===== Уведомления =====
+function Library:Notify(text, duration)
+    local holder = self.ToastHolder
+    if not holder then return end
+    local toast = make("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 36), BackgroundColor3 = Theme.Panel, BackgroundTransparency = 1,
+        Text = tostring(text), TextColor3 = Theme.Text, TextTransparency = 1, Font = Theme.Font,
+        TextSize = 13, TextWrapped = true, Parent = holder,
+    }, {corner(8)})
+    local st = stroke(Theme.Accent, 1, 1)
+    st.Parent = toast
+    tween(toast, {BackgroundTransparency = 0, TextTransparency = 0}, 0.2)
+    tween(st, {Transparency = 0.4}, 0.2)
+    task.delay(duration or 2.5, function()
+        tween(toast, {BackgroundTransparency = 1, TextTransparency = 1}, 0.2)
+        tween(st, {Transparency = 1}, 0.2)
+        task.wait(0.25)
+        toast:Destroy()
+    end)
+end
+
+--// ===== Система конфигов =====
+-- Сохраняются все элементы, у которых задан Flag = "уникальное_имя".
+function Library:_ensureFolder()
+    if not isfolder(self.Folder) then makefolder(self.Folder) end
+end
+
+function Library:ListConfigs()
+    local list = {}
+    if not fsReady() then return list end
+    self:_ensureFolder()
+    local ok, files = pcall(listfiles, self.Folder)
+    if ok and type(files) == "table" then
+        for _, path in ipairs(files) do
+            local n = tostring(path):match("([^/\\]+)%.json$")
+            if n then table.insert(list, n) end
+        end
+    end
+    table.sort(list)
+    return list
+end
+
+function Library:SaveConfig(name)
+    if not fsReady() then return false, "Файловая система недоступна" end
+    name = cleanName(name)
+    if name == "" then return false, "Введи название конфига" end
+    self:_ensureFolder()
+    local data = {}
+    for flag, obj in pairs(self.Flags) do data[flag] = obj:Get() end
+    local ok, err = pcall(function()
+        writefile(self.Folder .. "/" .. name .. ".json", HttpService:JSONEncode(data))
+    end)
+    if not ok then return false, tostring(err) end
+    return true, name
+end
+
+function Library:LoadConfig(name)
+    if not fsReady() then return false, "Файловая система недоступна" end
+    name = cleanName(name)
+    local path = self.Folder .. "/" .. name .. ".json"
+    if name == "" or not isfile(path) then return false, "Конфиг не найден" end
+    local ok, data = pcall(function() return HttpService:JSONDecode(readfile(path)) end)
+    if not ok or type(data) ~= "table" then return false, "Файл повреждён" end
+    for flag, value in pairs(data) do
+        local obj = self.Flags[flag]
+        if obj then pcall(obj.Set, obj, value) end
+    end
+    return true, name
+end
+
+function Library:DeleteConfig(name)
+    if not fsReady() then return false, "Файловая система недоступна" end
+    name = cleanName(name)
+    local path = self.Folder .. "/" .. name .. ".json"
+    if name == "" or not isfile(path) then return false, "Конфиг не найден" end
+    local ok, err = pcall(delfile, path)
+    if not ok then return false, tostring(err) end
+    return true, name
+end
+
+function Library:SetAutoload(name)
+    if not fsReady() then return false end
+    self:_ensureFolder()
+    local path = self.Folder .. "/autoload.txt"
+    if name and name ~= "" then
+        writefile(path, name)
+    elseif isfile(path) then
+        delfile(path)
+    end
+    return true
+end
+
+function Library:GetAutoload()
+    if not fsReady() then return nil end
+    local path = self.Folder .. "/autoload.txt"
+    if isfile(path) then return readfile(path) end
+    return nil
+end
+
+-- Вызывай после создания всех вкладок и элементов
+function Library:LoadAutoload()
+    local name = self:GetAutoload()
+    if name and name ~= "" then
+        local ok, res = self:LoadConfig(name)
+        self:Notify(ok and ("Автозагрузка: " .. res) or res)
+    end
+end
+
+function Library:AddConfigTab(title)
+    local window = self
+    local tab = self:AddTab(title or "Конфиги")
+    local selected
+
+    tab:AddSection("Конфиги")
+    local nameBox = tab:AddTextbox({Title = "Название", Placeholder = "my_config"})
+    local dropdown
+    dropdown = tab:AddDropdown({
+        Title = "Список", Options = self:ListConfigs(),
+        Callback = function(v)
+            selected = v
+            nameBox:Set(v, true)
+        end,
+    })
+    local autoLabel = tab:AddLabel("Автозагрузка: " .. (self:GetAutoload() or "нет"))
+
+    local function refresh()
+        dropdown:SetOptions(window:ListConfigs())
+    end
+
+    tab:AddButton({Title = "Сохранить", Callback = function()
+        local name = cleanName(nameBox:Get())
+        if name == "" then name = selected or "" end
+        local ok, res = window:SaveConfig(name)
+        window:Notify(ok and ("Сохранено: " .. res) or res)
+        if ok then
+            selected = res
+            refresh()
+            dropdown:Set(res, true)
+        end
+    end})
+
+    tab:AddButton({Title = "Загрузить", Callback = function()
+        if not selected then return window:Notify("Выбери конфиг в списке") end
+        local ok, res = window:LoadConfig(selected)
+        window:Notify(ok and ("Загружено: " .. res) or res)
+    end})
+
+    tab:AddButton({Title = "Удалить", Callback = function()
+        if not selected then return window:Notify("Выбери конфиг в списке") end
+        local ok, res = window:DeleteConfig(selected)
+        window:Notify(ok and ("Удалено: " .. res) or res)
+        if ok then
+            if window:GetAutoload() == selected then
+                window:SetAutoload(nil)
+                autoLabel:Set("Автозагрузка: нет")
+            end
+            selected = nil
+            refresh()
+            dropdown:Set(nil, true)
+        end
+    end})
+
+    tab:AddButton({Title = "Обновить список", Callback = refresh})
+
+    tab:AddSection("Автозагрузка")
+    tab:AddButton({Title = "Загружать выбранный при запуске", Callback = function()
+        if not selected then return window:Notify("Выбери конфиг в списке") end
+        if window:SetAutoload(selected) then
+            autoLabel:Set("Автозагрузка: " .. selected)
+            window:Notify("Автозагрузка: " .. selected)
+        else
+            window:Notify("Файловая система недоступна")
+        end
+    end})
+    tab:AddButton({Title = "Отключить автозагрузку", Callback = function()
+        window:SetAutoload(nil)
+        autoLabel:Set("Автозагрузка: нет")
+        window:Notify("Автозагрузка отключена")
+    end})
+
+    if not fsReady() then
+        tab:AddLabel("Этот запуск не поддерживает работу с файлами")
     end
 
     return tab
@@ -352,17 +671,23 @@ local Window = Library:CreateWindow({
     Title = "My Menu",
     ButtonText = "UI",
     ToggleKey = Enum.KeyCode.RightShift,
+    Folder = "MyMenu",
 })
 
 local Home = Window:AddTab("Главная")
 Home:AddSection("Пример")
-Home:AddToggle({Title = "Переключатель", Default = false, Callback = function(v) print("toggle:", v) end})
-Home:AddSlider({Title = "Слайдер", Min = 0, Max = 100, Default = 50, Callback = function(v) print("slider:", v) end})
-Home:AddButton({Title = "Кнопка", Callback = function() print("click") end})
+Home:AddToggle({Title = "Переключатель", Flag = "demo_toggle", Default = false, Callback = function(v) print("toggle:", v) end})
+Home:AddSlider({Title = "Слайдер", Flag = "demo_slider", Min = 0, Max = 100, Default = 50, Callback = function(v) print("slider:", v) end})
+Home:AddTextbox({Title = "Текст", Flag = "demo_text", Placeholder = "введи что-нибудь"})
+Home:AddDropdown({Title = "Режим", Flag = "demo_mode", Options = {"Первый", "Второй", "Третий"}, Default = "Первый"})
+Home:AddButton({Title = "Кнопка", Callback = function() Window:Notify("Нажато") end})
 
 local Settings = Window:AddTab("Настройки")
 Settings:AddSection("Интерфейс")
 Settings:AddLabel("RightShift или кнопка UI — скрыть/показать")
 Settings:AddButton({Title = "Закрыть меню", Callback = function() Window:Destroy() end})
+
+Window:AddConfigTab()   -- вкладка конфигов
+Window:LoadAutoload()   -- после создания всех элементов
 
 return Library
