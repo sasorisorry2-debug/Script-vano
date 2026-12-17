@@ -1,130 +1,18 @@
-local Fluent = loadstring(game:HttpGet("https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"))()
+local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/sasorisorry2-debug/Script-vano/main/my-ui"))()
+
+local Window = Library:CreateWindow({
+    Title = "RS-HOME | RS-vano",
+    ButtonText = "RS",
+    ToggleKey = Enum.KeyCode.RightShift
+})
+
+local Tab_Main = Window:AddTab("Main")
+local Tab_Visual = Window:AddTab("Visual")
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
-local CoreGui = game:GetService("CoreGui")
-
 local LocalPlayer = Players.LocalPlayer
 local Camera = workspace.CurrentCamera
-
-local Window = Fluent:CreateWindow({
-    Title = "RS-HOME",
-    SubTitle = "RS-vano",
-    TabWidth = 160,
-    Size = UDim2.fromOffset(580, 460),
-    Acrylic = true,
-    Theme = "Dark",
-    MinimizeKey = Enum.KeyCode.LeftControl
-})
-
-local Tabs = {
-    Main = Window:AddTab({ Title = "Main", Icon = "home" }),
-    Visual = Window:AddTab({ Title = "Visual", Icon = "eye" })
-}
-
--- Плавающая кнопка для открытия/сворачивания меню на мобильных устройствах
-local function createFloatingButton()
-    local parentGui
-    local ok = pcall(function()
-        parentGui = gethui and gethui() or CoreGui
-    end)
-    if not ok or not parentGui then
-        parentGui = LocalPlayer:WaitForChild("PlayerGui")
-    end
-
-    local oldGui = parentGui:FindFirstChild("RS_MobileToggleGui")
-    if oldGui then
-        oldGui:Destroy()
-    end
-
-    local screenGui = Instance.new("ScreenGui")
-    screenGui.Name = "RS_MobileToggleGui"
-    screenGui.ResetOnSpawn = false
-    screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    screenGui.Parent = parentGui
-
-    local button = Instance.new("TextButton")
-    button.Name = "MobileToggleButton"
-    button.Size = UDim2.fromOffset(54, 54)
-    button.Position = UDim2.new(0, 16, 0.45, 0)
-    button.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
-    button.BackgroundTransparency = 0.1
-    button.TextColor3 = Color3.fromRGB(255, 255, 255)
-    button.Text = "RS"
-    button.Font = Enum.Font.GothamBold
-    button.TextSize = 16
-    button.AutoButtonColor = true
-    button.Parent = screenGui
-
-    local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(1, 0)
-    corner.Parent = button
-
-    local stroke = Instance.new("UIStroke")
-    stroke.Color = Color3.fromRGB(90, 140, 255)
-    stroke.Thickness = 1.5
-    stroke.Parent = button
-
-    local dragging = false
-    local dragged = false
-    local dragInput
-    local dragStart
-    local startPos
-
-    local function updatePosition(input)
-        local delta = input.Position - dragStart
-        if delta.Magnitude > 6 then
-            dragged = true
-        end
-        button.Position = UDim2.new(
-            startPos.X.Scale,
-            startPos.X.Offset + delta.X,
-            startPos.Y.Scale,
-            startPos.Y.Offset + delta.Y
-        )
-    end
-
-    button.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = true
-            dragged = false
-            dragStart = input.Position
-            startPos = button.Position
-
-            input.Changed:Connect(function()
-                if input.UserInputState == Enum.UserInputState.End then
-                    dragging = false
-                end
-            end)
-        end
-    end)
-
-    button.InputChanged:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-            dragInput = input
-        end
-    end)
-
-    UserInputService.InputChanged:Connect(function(input)
-        if dragging and input == dragInput then
-            updatePosition(input)
-        end
-    end)
-
-    button.MouseButton1Click:Connect(function()
-        if dragged then
-            return
-        end
-        pcall(function()
-            if Window.Minimize then
-                Window:Minimize()
-            end
-        end)
-    end)
-end
-
-createFloatingButton()
 
 local HitboxPartSize = 20
 local IsHitboxActive = false
@@ -389,117 +277,115 @@ Players.PlayerRemoving:Connect(function(player)
 end)
 
 -- Hitbox Features
-Tabs.Main:AddSection("Hitbox Features")
+Tab_Main:AddSection("Hitbox Features")
 
-local ToggleHitbox = Tabs.Main:AddToggle("ToggleHitbox", {
+Tab_Main:AddToggle({
     Title = "Включить Хитбокс",
-    Default = false
+    Default = false,
+    Callback = function(Value)
+        IsHitboxActive = Value
+    end
 })
-ToggleHitbox:OnChanged(function(Value)
-    IsHitboxActive = Value
-end)
 
-local SliderHitbox = Tabs.Main:AddSlider("SliderHitbox", {
+Tab_Main:AddSlider({
     Title = "Размер Хитбокса (0 = Минимум)",
     Min = 0,
     Max = 300,
     Default = HitboxPartSize,
-    Rounding = 0
+    Step = 1,
+    Callback = function(Value)
+        HitboxPartSize = Value
+    end
 })
-SliderHitbox:OnChanged(function(Value)
-    HitboxPartSize = Value
-end)
 
 -- ESP Global
-Tabs.Visual:AddSection("ESP Global")
+Tab_Visual:AddSection("ESP Global")
 
-local ToggleESPEnabled = Tabs.Visual:AddToggle("ToggleESPEnabled", {
+Tab_Visual:AddToggle({
     Title = "ESP Включить",
-    Default = false
+    Default = false,
+    Callback = function(Value)
+        ESP.Enabled = Value
+    end
 })
-ToggleESPEnabled:OnChanged(function(Value)
-    ESP.Enabled = Value
-end)
 
 -- Визуальные элементы
-Tabs.Visual:AddSection("Визуальные элементы")
+Tab_Visual:AddSection("Визуальные элементы")
 
-local ToggleOutline = Tabs.Visual:AddToggle("ToggleOutline", {
+Tab_Visual:AddToggle({
     Title = "ESP Обводка (Wallhack)",
-    Default = false
+    Default = false,
+    Callback = function(Value)
+        ESP.ShowOutline = Value
+    end
 })
-ToggleOutline:OnChanged(function(Value)
-    ESP.ShowOutline = Value
-end)
 
-local ToggleBoxes = Tabs.Visual:AddToggle("ToggleBoxes", {
+Tab_Visual:AddToggle({
     Title = "Показывать Боксы (Box)",
-    Default = true
+    Default = true,
+    Callback = function(Value)
+        ESP.ShowBoxes = Value
+    end
 })
-ToggleBoxes:OnChanged(function(Value)
-    ESP.ShowBoxes = Value
-end)
 
-local ToggleTracers = Tabs.Visual:AddToggle("ToggleTracers", {
+Tab_Visual:AddToggle({
     Title = "Показывать Трассеры",
-    Default = true
+    Default = true,
+    Callback = function(Value)
+        ESP.ShowTracers = Value
+    end
 })
-ToggleTracers:OnChanged(function(Value)
-    ESP.ShowTracers = Value
-end)
 
-local ToggleHealth = Tabs.Visual:AddToggle("ToggleHealth", {
+Tab_Visual:AddToggle({
     Title = "Показывать Полосу Здоровья",
-    Default = true
+    Default = true,
+    Callback = function(Value)
+        ESP.ShowHealth = Value
+    end
 })
-ToggleHealth:OnChanged(function(Value)
-    ESP.ShowHealth = Value
-end)
 
 -- Отображение Информации (Текст)
-Tabs.Visual:AddSection("Отображение Информации (Текст)")
+Tab_Visual:AddSection("Отображение Информации (Текст)")
 
-local ToggleNames = Tabs.Visual:AddToggle("ToggleNames", {
+Tab_Visual:AddToggle({
     Title = "Имена Игроков",
-    Default = true
+    Default = true,
+    Callback = function(Value)
+        ESP.ShowNames = Value
+    end
 })
-ToggleNames:OnChanged(function(Value)
-    ESP.ShowNames = Value
-end)
 
-local ToggleDistance = Tabs.Visual:AddToggle("ToggleDistance", {
+Tab_Visual:AddToggle({
     Title = "Дистанция",
-    Default = true
+    Default = true,
+    Callback = function(Value)
+        ESP.ShowDistance = Value
+    end
 })
-ToggleDistance:OnChanged(function(Value)
-    ESP.ShowDistance = Value
-end)
 
-local ToggleHealthPercent = Tabs.Visual:AddToggle("ToggleHealthPercent", {
+Tab_Visual:AddToggle({
     Title = "Здоровье в %",
-    Default = true
+    Default = true,
+    Callback = function(Value)
+        ESP.ShowHealthPercent = Value
+    end
 })
-ToggleHealthPercent:OnChanged(function(Value)
-    ESP.ShowHealthPercent = Value
-end)
 
-local TogglePlayerState = Tabs.Visual:AddToggle("TogglePlayerState", {
+Tab_Visual:AddToggle({
     Title = "Состояние (Alive/Dead)",
-    Default = true
+    Default = true,
+    Callback = function(Value)
+        ESP.ShowPlayerState = Value
+    end
 })
-TogglePlayerState:OnChanged(function(Value)
-    ESP.ShowPlayerState = Value
-end)
 
 -- Настройки Обводки
-Tabs.Visual:AddSection("Настройки Обводки")
+Tab_Visual:AddSection("Настройки Обводки")
 
-local ToggleTeamColor = Tabs.Visual:AddToggle("ToggleTeamColor", {
+Tab_Visual:AddToggle({
     Title = "Цвет Обводки по Команде",
-    Default = ESP.UseTeamColor
+    Default = ESP.UseTeamColor,
+    Callback = function(Value)
+        ESP.UseTeamColor = Value
+    end
 })
-ToggleTeamColor:OnChanged(function(Value)
-    ESP.UseTeamColor = Value
-end)
-
-Window:SelectTab(1)
