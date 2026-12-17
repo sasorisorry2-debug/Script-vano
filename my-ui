@@ -24,7 +24,7 @@ local Theme = {
     Bg      = Color3.fromRGB(16, 16, 22),
     Panel   = Color3.fromRGB(24, 24, 32),
     Element = Color3.fromRGB(34, 34, 46),
-    Accent  = Color3.fromRGB(120, 95, 255),
+    Accent  = Color3.fromRGB(90, 140, 255),
     Text    = Color3.fromRGB(240, 240, 250),
     SubText = Color3.fromRGB(150, 150, 170),
     Font    = Enum.Font.GothamMedium,
@@ -97,6 +97,7 @@ Library.__index = Library
 
 function Library:CreateWindow(cfg)
     cfg = cfg or {}
+    if cfg.Accent then Theme.Accent = cfg.Accent end
     local self = setmetatable({}, Library)
     self.Tabs = {}
     self.ActiveTab = nil
@@ -666,28 +667,11 @@ function Library:AddConfigTab(title)
     return tab
 end
 
---// ===== Пример использования =====
-local Window = Library:CreateWindow({
-    Title = "My Menu",
-    ButtonText = "UI",
-    ToggleKey = Enum.KeyCode.RightShift,
-    Folder = "MyMenu",
-})
-
-local Home = Window:AddTab("Главная")
-Home:AddSection("Пример")
-Home:AddToggle({Title = "Переключатель", Flag = "demo_toggle", Default = false, Callback = function(v) print("toggle:", v) end})
-Home:AddSlider({Title = "Слайдер", Flag = "demo_slider", Min = 0, Max = 100, Default = 50, Callback = function(v) print("slider:", v) end})
-Home:AddTextbox({Title = "Текст", Flag = "demo_text", Placeholder = "введи что-нибудь"})
-Home:AddDropdown({Title = "Режим", Flag = "demo_mode", Options = {"Первый", "Второй", "Третий"}, Default = "Первый"})
-Home:AddButton({Title = "Кнопка", Callback = function() Window:Notify("Нажато") end})
-
-local Settings = Window:AddTab("Настройки")
-Settings:AddSection("Интерфейс")
-Settings:AddLabel("RightShift или кнопка UI — скрыть/показать")
-Settings:AddButton({Title = "Закрыть меню", Callback = function() Window:Destroy() end})
-
-Window:AddConfigTab()   -- вкладка конфигов
-Window:LoadAutoload()   -- после создания всех элементов
+--// Пример:
+--// local Window = Library:CreateWindow({Title = "RS-HOME | RS-vano", ButtonText = "RS", Folder = "RS-HOME", Accent = Color3.fromRGB(90, 140, 255)})
+--// local Main = Window:AddTab("Main")
+--// Main:AddToggle({Title = "Опция", Flag = "opt", Callback = function(v) end})
+--// Window:AddConfigTab()
+--// Window:LoadAutoload()
 
 return Library
