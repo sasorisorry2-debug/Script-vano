@@ -1,8 +1,7 @@
---// CustomUI v3 :: neon / hacker edition
---// Окно, вкладки, элементы, конфиги, уведомления, настройки.
---// Эффекты: лазер, matrix / particles / grid / aurora, прожектор за курсором,
---// сканлайн, интро, глитч, ripple, shine, каскадные переходы, смена цветов на лету,
---// сворачивание окна, авто-качество и оптимизация.
+--// CustomUI v2 :: neon / hacker edition
+--// Окно, вкладки, элементы, конфиги, уведомления + эффекты:
+--// лазер по контуру, matrix-дождь, сканлайн, интро-загрузка, глитч заголовка,
+--// ripple, неоновые подсветки, плавные анимации.
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
@@ -10,7 +9,6 @@ local UserInputService = game:GetService("UserInputService")
 local CoreGui = game:GetService("CoreGui")
 local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
-local GuiService = game:GetService("GuiService")
 
 local LocalPlayer = Players.LocalPlayer
 
@@ -57,80 +55,21 @@ local Presets = {
     },
 }
 
--- цветовые схемы, переключаются на лету
-local Palettes = {
-    {"Neon Green", Color3.fromRGB(0, 255, 140), Color3.fromRGB(0, 200, 255)},
-    {"Cyber",      Color3.fromRGB(0, 240, 255), Color3.fromRGB(255, 0, 200)},
-    {"Royal",      Color3.fromRGB(90, 140, 255), Color3.fromRGB(170, 90, 255)},
-    {"Blood",      Color3.fromRGB(255, 50, 80), Color3.fromRGB(255, 150, 0)},
-    {"Gold",       Color3.fromRGB(255, 200, 60), Color3.fromRGB(255, 110, 40)},
-    {"Ice",        Color3.fromRGB(150, 230, 255), Color3.fromRGB(255, 255, 255)},
-    {"Toxic",      Color3.fromRGB(180, 255, 0), Color3.fromRGB(0, 255, 120)},
-}
-
--- уровни качества эффектов
-local LEVELS = {
-    High   = {step = 1 / 45, colSpacing = 24,  particles = 18, glow = 3, beams = 2, scan = true,  spot = true,  laserHz = 60, gridLines = 8},
-    Medium = {step = 1 / 30, colSpacing = 34,  particles = 10, glow = 2, beams = 1, scan = true,  spot = false, laserHz = 40, gridLines = 5},
-    Low    = {step = 1 / 20, colSpacing = 999, particles = 0,  glow = 1, beams = 1, scan = false, spot = false, laserHz = 20, gridLines = 0},
-}
-
 --// ===== Утилиты =====
--- tween отменяет предыдущий твин тех же свойств у того же объекта (меньше нагрузки, нет борьбы анимаций)
-local tweenCache = setmetatable({}, {__mode = "k"})
 local function tween(obj, props, t, style, dir)
-    local keys = {}
-    for k in pairs(props) do keys[#keys + 1] = k end
-    table.sort(keys)
-    local key = table.concat(keys, "|")
-    local cache = tweenCache[obj]
-    if not cache then
-        cache = {}
-        tweenCache[obj] = cache
-    end
-    local old = cache[key]
-    if old then old:Cancel() end
     local tw = TweenService:Create(obj, TweenInfo.new(t or 0.18, style or Enum.EasingStyle.Quad, dir or Enum.EasingDirection.Out), props)
-    cache[key] = tw
     tw:Play()
     return tw
 end
-
--- реестр объектов, цвет которых привязан к Accent / Accent2 (для смены схемы на лету)
-local themeReg = setmetatable({}, {__mode = "k"})
 
 local function make(class, props, children)
     local obj = Instance.new(class)
     local parent = props.Parent
     props.Parent = nil
-    for k, v in pairs(props) do
-        obj[k] = v
-        if typeof(v) == "Color3" then
-            local key = (v == Theme.Accent and "Accent") or (v == Theme.Accent2 and "Accent2") or nil
-            if key then
-                local r = themeReg[obj]
-                if not r then
-                    r = {}
-                    themeReg[obj] = r
-                end
-                r[k] = key
-            end
-        end
-    end
+    for k, v in pairs(props) do obj[k] = v end
     for _, c in ipairs(children or {}) do c.Parent = obj end
     obj.Parent = parent
     return obj
-end
-
-local function applyTheme(a, b, dur)
-    Theme.Accent, Theme.Accent2 = a, b
-    for obj, props in pairs(themeReg) do
-        if obj.Parent then
-            for prop, key in pairs(props) do
-                tween(obj, {[prop] = (key == "Accent") and a or b}, dur or 0.6)
-            end
-        end
-    end
 end
 
 local function corner(r) return make("UICorner", {CornerRadius = UDim.new(0, r)}) end
@@ -169,20 +108,6 @@ local function neon(obj)
         tween(obj, {BackgroundColor3 = base})
     end)
     return st
-end
-
--- Блик, пробегающий по кнопке при наведении
-local function shine(obj)
-    obj.ClipsDescendants = true
-    local s = make("Frame", {
-        Size = UDim2.new(0.22, 0, 1.8, 0), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(-0.3, 0, 0.5, 0),
-        Rotation = 20, BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.86,
-        BorderSizePixel = 0, ZIndex = 0, Parent = obj,
-    })
-    obj.MouseEnter:Connect(function()
-        s.Position = UDim2.new(-0.3, 0, 0.5, 0)
-        tween(s, {Position = UDim2.new(1.3, 0, 0.5, 0)}, 0.7)
-    end)
 end
 
 -- Волна от места нажатия
@@ -240,164 +165,11 @@ local function makeDraggable(handle, target, onClick, reg)
     local c = UserInputService.InputChanged:Connect(function(input)
         if dragging and input == dragInput then
             local d = input.Position - dragStart
-            if d.Magnitude > 6 then
-                if not moved then
-                    moved = true
-                    tweenCache[target] = nil -- драг важнее текущих анимаций позиции
-                end
-            end
-            if moved then
-                target.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
-            end
+            if d.Magnitude > 6 then moved = true end
+            target.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
         end
     end)
     if reg then reg(c) end
-end
-
---// ===== Фоны =====
-local BG = {}
-
-BG.Matrix = function(parent, w, h, L)
-    local f = make("Frame", {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 1, Parent = parent})
-    local CH = "01ABCDEF<>/\\|{}[]#$%&*+-=?"
-    local rows, lineH = 10, 13
-    local function rnd()
-        local t = {}
-        for i = 1, rows do
-            local k = math.random(1, #CH)
-            t[i] = CH:sub(k, k)
-        end
-        return table.concat(t, "\n")
-    end
-    local n = math.max(5, math.floor(w / L.colSpacing))
-    local cols = {}
-    for i = 1, n do
-        local label = make("TextLabel", {
-            Size = UDim2.fromOffset(14, rows * lineH), BackgroundTransparency = 1, Text = rnd(),
-            TextColor3 = Theme.Accent, TextTransparency = 0.55, Font = Enum.Font.Code, TextSize = lineH,
-            LineHeight = 1, TextYAlignment = Enum.TextYAlignment.Top, Parent = f,
-        }, {make("UIGradient", {
-            Rotation = 90,
-            Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0.15)}),
-        })})
-        cols[i] = {label = label, x = (i - 0.5) * (w / n) - 7, y = math.random(-rows * lineH, h), speed = math.random(40, 120)}
-    end
-    local acc = 0
-    return {
-        update = function(dt)
-            acc += dt
-            if acc < L.step then return end
-            local d = acc
-            acc = 0
-            for _, c in ipairs(cols) do
-                c.y += c.speed * d
-                if c.y > h then
-                    c.y = -rows * lineH - math.random(0, 120)
-                    c.speed = math.random(40, 120)
-                    c.label.Text = rnd()
-                end
-                c.label.Position = UDim2.fromOffset(c.x, c.y)
-            end
-            cols[math.random(#cols)].label.Text = rnd()
-        end,
-        destroy = function() f:Destroy() end,
-    }
-end
-
-BG.Particles = function(parent, w, h, L)
-    local f = make("Frame", {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 1, Parent = parent})
-    local ps = {}
-    for i = 1, math.max(L.particles, 6) do
-        local size = math.random(2, 4)
-        ps[i] = {
-            obj = make("Frame", {
-                Size = UDim2.fromOffset(size, size), BackgroundColor3 = (i % 2 == 0) and Theme.Accent or Theme.Accent2,
-                BorderSizePixel = 0, Parent = f,
-            }, {corner(999)}),
-            x = math.random(0, w), y = math.random(0, h), speed = math.random(12, 40), phase = math.random() * 6, drift = math.random(-10, 10),
-        }
-    end
-    local acc = 0
-    return {
-        update = function(dt, t)
-            acc += dt
-            if acc < L.step then return end
-            local d = acc
-            acc = 0
-            for _, p in ipairs(ps) do
-                p.y -= p.speed * d
-                p.x += p.drift * d
-                if p.y < -6 then p.y, p.x = h + 6, math.random(0, w) end
-                p.obj.Position = UDim2.fromOffset(p.x, p.y)
-                p.obj.BackgroundTransparency = 0.35 + 0.45 * (0.5 + 0.5 * math.sin(t * 2 + p.phase))
-            end
-        end,
-        destroy = function() f:Destroy() end,
-    }
-end
-
-BG.Grid = function(parent, w, h, L)
-    local f = make("Frame", {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 1, Parent = parent})
-    local horizon = h * 0.38
-    for k = -6, 6 do
-        make("Frame", {
-            Size = UDim2.fromOffset(1, h * 1.3), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromOffset(w / 2, horizon),
-            Rotation = k * 9, BackgroundColor3 = Theme.Accent, BackgroundTransparency = 0.75, BorderSizePixel = 0, Parent = f,
-        }, {make("UIGradient", {Rotation = 90, Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0.3)})})})
-    end
-    make("Frame", {
-        Size = UDim2.new(1, 0, 0, 2), Position = UDim2.fromOffset(0, horizon), BackgroundColor3 = Theme.Accent2,
-        BackgroundTransparency = 0.35, BorderSizePixel = 0, Parent = f,
-    }, {make("UIGradient", {Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(1, 1)})})})
-    local lines = {}
-    for i = 1, math.max(L.gridLines, 4) do
-        lines[i] = make("Frame", {Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = Theme.Accent2, BorderSizePixel = 0, Parent = f})
-    end
-    local acc = 0
-    return {
-        update = function(dt, t)
-            acc += dt
-            if acc < L.step then return end
-            acc = 0
-            local n = #lines
-            for i, line in ipairs(lines) do
-                local fr = ((i - 1) / n + t * 0.12) % 1
-                line.Position = UDim2.fromOffset(0, horizon + (fr ^ 2.2) * (h - horizon))
-                line.BackgroundTransparency = 0.95 - 0.55 * fr
-            end
-        end,
-        destroy = function() f:Destroy() end,
-    }
-end
-
-BG.Aurora = function(parent, w, h, L)
-    local f = make("Frame", {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 1, Parent = parent})
-    local specs = {{Theme.Accent, 0.9, 0}, {Theme.Accent2, 0.8, 2.1}, {Theme.Accent, 0.7, 4.2}}
-    local blobs = {}
-    for i, s in ipairs(specs) do
-        local layers = {}
-        for j, mul in ipairs({1.0, 0.7, 0.4}) do
-            local d = h * s[2] * mul * 1.2
-            layers[j] = make("Frame", {
-                Size = UDim2.fromOffset(d, d), AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = s[1],
-                BackgroundTransparency = ({0.965, 0.94, 0.91})[j], BorderSizePixel = 0, Parent = f,
-            }, {corner(999)})
-        end
-        blobs[i] = {layers = layers, phase = s[3]}
-    end
-    local acc = 0
-    return {
-        update = function(dt, t)
-            acc += dt
-            if acc < L.step then return end
-            acc = 0
-            for _, b in ipairs(blobs) do
-                local pos = UDim2.fromOffset(w * (0.5 + 0.35 * math.sin(t * 0.25 + b.phase)), h * (0.5 + 0.3 * math.cos(t * 0.19 + b.phase * 1.3)))
-                for _, l in ipairs(b.layers) do l.Position = pos end
-            end
-        end,
-        destroy = function() f:Destroy() end,
-    }
 end
 
 --// ===== Библиотека =====
@@ -415,31 +187,14 @@ function Library:CreateWindow(cfg)
     if cfg.Accent2 then Theme.Accent2 = cfg.Accent2 end
 
     local self = setmetatable({}, Library)
-    self.Tabs, self.Flags = {}, {}
+    self.Tabs = {}
+    self.Flags = {}
     self.Folder = cfg.Folder or "CustomUI"
-    self._conns, self._hooks, self._onTheme = {}, {}, {}
-    self._currentTab = 0
-    self._paletteName = ({Hacker = "Neon Green", Cyber = "Cyber"})[cfg.Preset or ""]
-
-    local fxState = {
-        auto = (cfg.Quality == nil or cfg.Quality == "Auto"),
-        level = (cfg.Quality and LEVELS[cfg.Quality]) and cfg.Quality or (UserInputService.TouchEnabled and "Medium" or "High"),
-        bg = cfg.Background or ((cfg.Matrix == false) and "None" or "Matrix"),
-        laser = cfg.Laser ~= false, glow = true, scan = true, spot = true, rainbow = false,
-        laserBoost = 1,
-    }
-    self.FX = fxState
+    self._conns = {}
 
     local function reg(c) table.insert(self._conns, c) end
 
-    local focused = true
-    reg(UserInputService.WindowFocused:Connect(function() focused = true end))
-    reg(UserInputService.WindowFocusReleased:Connect(function() focused = false end))
-
-    local root
-    local function active() return root.Visible and focused end
-
-    -- один общий цикл для всех эффектов
+    -- покадровые эффекты
     local fx = {}
     local function onFrame(fn) table.insert(fx, fn) end
     local clock = 0
@@ -459,26 +214,25 @@ function Library:CreateWindow(cfg)
     local w = math.min(560, viewport.X - 40)
     local h = math.min(400, viewport.Y - 40)
 
-    root = make("Frame", {
+    -- root: окно + внешнее свечение
+    local root = make("Frame", {
         Name = "Root", Size = UDim2.fromOffset(w, h), AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5), BackgroundTransparency = 1, Visible = false, Parent = gui,
     })
     local rootScale = make("UIScale", {Scale = 0.8, Parent = root})
-    local baseScale, baseAlpha = 1, 0
     self.Root, self.RootScale = root, rootScale
 
-    -- внешнее свечение
     local glows = {}
     for i, g in ipairs({{6, 0.86}, {12, 0.93}, {20, 0.97}}) do
         local f = make("Frame", {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 1, Parent = root}, {corner(12)})
         local s = stroke(Theme.Accent, g[1], g[2])
         s.Parent = f
-        glows[i] = {frame = f, s = s, base = g[2]}
+        glows[i] = {s = s, base = g[2]}
     end
     onFrame(function(_, t)
-        if not active() or fxState.level == "Low" then return end
+        if not root.Visible then return end
         for i, g in ipairs(glows) do
-            if g.frame.Visible then g.s.Transparency = math.clamp(g.base + 0.05 * math.sin(t * 2 + i), 0, 1) end
+            g.s.Transparency = math.clamp(g.base + 0.05 * math.sin(t * 2 + i), 0, 1)
         end
     end)
 
@@ -488,81 +242,66 @@ function Library:CreateWindow(cfg)
     }, {corner(12)})
     self.Main = main
 
-    local function flash(color, alpha)
-        local f = make("Frame", {
-            Size = UDim2.fromScale(1, 1), BackgroundColor3 = color or Color3.new(1, 1, 1), BackgroundTransparency = alpha or 0.8,
-            BorderSizePixel = 0, ZIndex = 90, Active = false, Parent = main,
-        }, {corner(12)})
-        tween(f, {BackgroundTransparency = 1}, 0.5)
-        task.delay(0.55, function() f:Destroy() end)
-    end
-
-    -- фон + прожектор за курсором
+    -- фон: matrix-дождь
     local bgFx = make("Frame", {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ClipsDescendants = true, ZIndex = 1, Parent = main})
-
-    local spotFrame = make("Frame", {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 2, Parent = bgFx})
-    local spotA = make("Frame", {
-        AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(170, 170), Position = UDim2.fromOffset(w / 2, h / 2),
-        BackgroundColor3 = Theme.Accent, BackgroundTransparency = 0.94, BorderSizePixel = 0, Parent = spotFrame,
-    }, {corner(999)})
-    local spotB = make("Frame", {
-        AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(90, 90), Position = UDim2.fromOffset(w / 2, h / 2),
-        BackgroundColor3 = Theme.Accent, BackgroundTransparency = 0.9, BorderSizePixel = 0, Parent = spotFrame,
-    }, {corner(999)})
-    local sx, sy = w / 2, h / 2
-    onFrame(function(dt)
-        if not active() or not spotFrame.Visible then return end
-        local m = UserInputService:GetMouseLocation() - GuiService:GetGuiInset()
-        local ap = bgFx.AbsolutePosition
-        local sc = rootScale.Scale
-        local tx, ty = (m.X - ap.X) / sc, (m.Y - ap.Y) / sc
-        if tx < 0 or tx > w or ty < 0 or ty > h then tx, ty = w / 2, h / 2 end
-        local k = math.min(1, dt * 7)
-        sx += (tx - sx) * k
-        sy += (ty - sy) * k
-        local p = UDim2.fromOffset(sx, sy)
-        spotA.Position, spotB.Position = p, p
-    end)
-
-    local bgCur
-    local function buildBackground()
-        if bgCur then
-            bgCur.destroy()
-            bgCur = nil
+    if cfg.Matrix ~= false then
+        local CH = "01ABCDEF<>/\\|{}[]#$%&*+-=?"
+        local rows, lineH = 12, 13
+        local function rnd()
+            local t = {}
+            for i = 1, rows do
+                local k = math.random(1, #CH)
+                t[i] = CH:sub(k, k)
+            end
+            return table.concat(t, "\n")
         end
-        local L = LEVELS[fxState.level]
-        if fxState.bg == "None" or fxState.level == "Low" or not BG[fxState.bg] then return end
-        bgCur = BG[fxState.bg](bgFx, w, h, L)
+        local n = math.max(6, math.floor(w / 24))
+        local cols = {}
+        for i = 1, n do
+            local label = make("TextLabel", {
+                Size = UDim2.fromOffset(14, rows * lineH), BackgroundTransparency = 1, Text = rnd(),
+                TextColor3 = Theme.Accent, TextTransparency = 0.55, Font = Enum.Font.Code, TextSize = lineH,
+                LineHeight = 1, TextYAlignment = Enum.TextYAlignment.Top, Parent = bgFx,
+            }, {make("UIGradient", {
+                Rotation = 90,
+                Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0.15)}),
+            })})
+            cols[i] = {label = label, x = (i - 0.5) * (w / n) - 7, y = math.random(-rows * lineH, h), speed = math.random(40, 120)}
+        end
+        onFrame(function(dt)
+            if not root.Visible then return end
+            for _, c in ipairs(cols) do
+                c.y += c.speed * dt
+                if c.y > h then
+                    c.y = -rows * lineH - math.random(0, 120)
+                    c.speed = math.random(40, 120)
+                    c.label.Text = rnd()
+                end
+                c.label.Position = UDim2.fromOffset(c.x, c.y)
+            end
+            cols[math.random(#cols)].label.Text = rnd()
+        end)
     end
-    onFrame(function(dt, t)
-        if bgCur and active() then bgCur.update(dt, t) end
-    end)
 
     -- верхняя панель
     local top = make("Frame", {Size = UDim2.new(1, 0, 0, 42), BackgroundColor3 = Theme.Panel, BackgroundTransparency = 0.1, BorderSizePixel = 0, ZIndex = 3, Parent = main})
 
     local led = make("Frame", {Size = UDim2.fromOffset(8, 8), Position = UDim2.fromOffset(14, 17), BackgroundColor3 = Theme.Accent, Parent = top}, {corner(4)})
     local titleLbl = make("TextLabel", {
-        Size = UDim2.new(1, -200, 1, 0), Position = UDim2.fromOffset(30, 0), BackgroundTransparency = 1,
+        Size = UDim2.new(1, -170, 1, 0), Position = UDim2.fromOffset(30, 0), BackgroundTransparency = 1,
         Text = "_", TextColor3 = Theme.Text, Font = Theme.FontBold, TextSize = 15,
         TextStrokeColor3 = Theme.Accent, TextStrokeTransparency = 0.75,
         TextXAlignment = Enum.TextXAlignment.Left, Parent = top,
     })
     local fpsLbl = make("TextLabel", {
-        Size = UDim2.fromOffset(64, 42), Position = UDim2.new(1, -144, 0, 0), BackgroundTransparency = 1,
+        Size = UDim2.fromOffset(64, 42), Position = UDim2.new(1, -112, 0, 0), BackgroundTransparency = 1,
         Text = "-- fps", TextColor3 = Theme.SubText, Font = Theme.Font, TextSize = 11,
         TextXAlignment = Enum.TextXAlignment.Right, Parent = top,
     })
-    local collapseBtn = make("TextButton", {
-        Size = UDim2.fromOffset(28, 28), Position = UDim2.new(1, -72, 0.5, -14),
+    local hideBtn = make("TextButton", {
+        Size = UDim2.fromOffset(28, 28), Position = UDim2.new(1, -36, 0.5, -14),
         BackgroundColor3 = Theme.Element, Text = "–", TextColor3 = Theme.Text,
         Font = Theme.FontBold, TextSize = 16, AutoButtonColor = false, Parent = top,
-    }, {corner(8)})
-    neon(collapseBtn)
-    local hideBtn = make("TextButton", {
-        Size = UDim2.fromOffset(28, 28), Position = UDim2.new(1, -38, 0.5, -14),
-        BackgroundColor3 = Theme.Element, Text = "×", TextColor3 = Theme.Text,
-        Font = Theme.FontBold, TextSize = 18, AutoButtonColor = false, Parent = top,
     }, {corner(8)})
     neon(hideBtn)
 
@@ -572,17 +311,15 @@ function Library:CreateWindow(cfg)
         Parent = topLine,
     })
 
-    -- заголовок: печать, курсор, глитч; FPS и авто-качество
+    -- заголовок: печать, курсор, глитч
     local fullTitle = cfg.Title or "Menu"
     local shownTitle, typedDone = "", false
     local lastTitle = ""
-    local fpsAcc, fpsFrames, lowCount = 0, 0, 0
+    local fpsAcc, fpsFrames = 0, 0
     local ghosts, nextGlitch, glitchEnd = nil, 5, 0
-    local setLevel -- объявлена ниже
 
     onFrame(function(dt, t)
-        if not active() then return end
-        led.BackgroundTransparency = 0.5 - 0.25 * math.sin(t * 4)
+        led.BackgroundTransparency = 0.5 - 0.5 * math.sin(t * 4) * 0.5
         topLineGrad.Offset = Vector2.new(math.sin(t * 0.8) * 0.45, 0)
 
         local cur = (math.floor(t * 2) % 2 == 0) and "_" or " "
@@ -595,20 +332,8 @@ function Library:CreateWindow(cfg)
         fpsAcc += dt
         fpsFrames += 1
         if fpsAcc >= 0.5 then
-            local fps = fpsFrames / fpsAcc
-            fpsLbl.Text = math.floor(fps + 0.5) .. " fps"
+            fpsLbl.Text = math.floor(fpsFrames / fpsAcc + 0.5) .. " fps"
             fpsAcc, fpsFrames = 0, 0
-            if fxState.auto and t > 6 then
-                if fps < 32 then lowCount += 1 else lowCount = math.max(0, lowCount - 1) end
-                if lowCount >= 5 then
-                    lowCount = 0
-                    local nextLevel = ({High = "Medium", Medium = "Low"})[fxState.level]
-                    if nextLevel then
-                        setLevel(nextLevel)
-                        self:Notify("Авто-качество: " .. nextLevel)
-                    end
-                end
-            end
         end
 
         if ghosts then
@@ -623,7 +348,7 @@ function Library:CreateWindow(cfg)
                     g.Text = titleLbl.Text
                 end
             end
-        elseif typedDone and t > nextGlitch then
+        elseif typedDone and t > nextGlitch and root.Visible then
             ghosts = {}
             for i, col in ipairs({Theme.Accent2, Color3.fromRGB(255, 255, 255)}) do
                 local g = titleLbl:Clone()
@@ -639,20 +364,16 @@ function Library:CreateWindow(cfg)
     end)
 
     -- сканлайн
-    local scan = make("Frame", {
-        Size = UDim2.new(1, 0, 0, 70), Position = UDim2.fromOffset(0, -70),
+    make("Frame", {
+        Name = "Scan", Size = UDim2.new(1, 0, 0, 70), Position = UDim2.fromOffset(0, -70),
         BackgroundColor3 = Theme.Accent, BorderSizePixel = 0, ZIndex = 60, Active = false, Parent = main,
     }, {make("UIGradient", {
         Rotation = 90,
         Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.85, 0.94), NumberSequenceKeypoint.new(1, 0.72)}),
     })})
-    local scanAcc = 0
-    onFrame(function(dt, t)
-        if not active() or not scan.Visible then return end
-        scanAcc += dt
-        if scanAcc < 1 / 45 then return end
-        scanAcc = 0
-        scan.Position = UDim2.fromOffset(0, ((t * 90) % (h + 140)) - 70)
+    local scan = main:FindFirstChild("Scan")
+    onFrame(function(_, t)
+        if root.Visible then scan.Position = UDim2.fromOffset(0, ((t * 90) % (h + 140)) - 70) end
     end)
 
     -- боковая панель
@@ -696,52 +417,37 @@ function Library:CreateWindow(cfg)
         }, {corner(cr)})
         local s = stroke(white and Color3.new(1, 1, 1) or Theme.Accent, thick, trans)
         s.Parent = f
-        return s, f
+        return s
     end
     ring(1, 1, 0.72, 11, false)
 
-    local function laserColors()
-        return ColorSequence.new({
-            ColorSequenceKeypoint.new(0, Theme.Accent), ColorSequenceKeypoint.new(0.4, Theme.Accent),
-            ColorSequenceKeypoint.new(0.6, Theme.Accent2), ColorSequenceKeypoint.new(1, Theme.Accent2),
-        })
-    end
-    local function beam(inset, thick, cr, headAlpha)
-        local s, frame = ring(inset, thick, 0, cr, true)
-        return make("UIGradient", {
-            Color = laserColors(),
-            Transparency = NumberSequence.new({
-                NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.1, 1),
-                NumberSequenceKeypoint.new(0.25, headAlpha), NumberSequenceKeypoint.new(0.252, 1),
-                NumberSequenceKeypoint.new(0.6, 1), NumberSequenceKeypoint.new(0.75, headAlpha),
-                NumberSequenceKeypoint.new(0.752, 1), NumberSequenceKeypoint.new(1, 1),
-            }),
-            Parent = s,
-        }), frame
-    end
-    local coreBeam, coreFrame = beam(2, 2, 10, 0)
-    local glowBeam, glowFrame = beam(6, 6, 6, 0.72)
-    local laserSpeed = cfg.LaserSpeed or 160
-    local laserAcc = 0
-    onFrame(function(dt, t)
-        if not active() or not fxState.laser then return end
-        laserAcc += dt
-        if laserAcc < 1 / LEVELS[fxState.level].laserHz then return end
-        local d = laserAcc
-        laserAcc = 0
-        fxState.laserBoost = 1 + (fxState.laserBoost - 1) * math.max(0, 1 - d * 3)
-        local r = (coreBeam.Rotation + d * laserSpeed * fxState.laserBoost) % 360
-        coreBeam.Rotation, glowBeam.Rotation = r, r
-        if fxState.rainbow then
-            local h1 = (t * 0.15) % 1
-            local c1, c2 = Color3.fromHSV(h1, 0.9, 1), Color3.fromHSV((h1 + 0.5) % 1, 0.9, 1)
-            local cs = ColorSequence.new({
-                ColorSequenceKeypoint.new(0, c1), ColorSequenceKeypoint.new(0.4, c1),
-                ColorSequenceKeypoint.new(0.6, c2), ColorSequenceKeypoint.new(1, c2),
+    if cfg.Laser ~= false then
+        local function beam(inset, thick, cr, headAlpha)
+            local s = ring(inset, thick, 0, cr, true)
+            return make("UIGradient", {
+                Color = ColorSequence.new({
+                    ColorSequenceKeypoint.new(0, Theme.Accent), ColorSequenceKeypoint.new(0.4, Theme.Accent),
+                    ColorSequenceKeypoint.new(0.6, Theme.Accent2), ColorSequenceKeypoint.new(1, Theme.Accent2),
+                }),
+                Transparency = NumberSequence.new({
+                    NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.1, 1),
+                    NumberSequenceKeypoint.new(0.25, headAlpha), NumberSequenceKeypoint.new(0.252, 1),
+                    NumberSequenceKeypoint.new(0.6, 1), NumberSequenceKeypoint.new(0.75, headAlpha),
+                    NumberSequenceKeypoint.new(0.752, 1), NumberSequenceKeypoint.new(1, 1),
+                }),
+                Parent = s,
             })
-            coreBeam.Color, glowBeam.Color = cs, cs
         end
-    end)
+        local core = beam(2, 2, 10, 0)
+        local glow = beam(6, 6, 6, 0.72)
+        local speed = cfg.LaserSpeed or 160
+        onFrame(function(dt)
+            if root.Visible then
+                local r = (core.Rotation + dt * speed) % 360
+                core.Rotation, glow.Rotation = r, r
+            end
+        end)
+    end
 
     -- уведомления
     self.ToastHolder = make("Frame", {
@@ -752,83 +458,20 @@ function Library:CreateWindow(cfg)
         VerticalAlignment = Enum.VerticalAlignment.Bottom,
     })})
 
-    -- уровни качества и эффекты
-    local function applyLevel()
-        local L = LEVELS[fxState.level]
-        for i, g in ipairs(glows) do g.frame.Visible = fxState.glow and i <= L.glow end
-        scan.Visible = fxState.scan and L.scan
-        spotFrame.Visible = fxState.spot and L.spot
-        glowFrame.Visible = fxState.laser and L.beams >= 2
-        coreFrame.Visible = fxState.laser
-        buildBackground()
-    end
-
-    setLevel = function(level)
-        if not LEVELS[level] then return end
-        fxState.level = level
-        applyLevel()
-    end
-
-    function self:SetQuality(level)
-        if level == "Auto" then
-            fxState.auto = true
-            setLevel(UserInputService.TouchEnabled and "Medium" or "High")
-        elseif LEVELS[level] then
-            fxState.auto = false
-            setLevel(level)
-        end
-    end
-
-    function self:SetEffect(name, state)
-        if fxState[name] == nil then return end
-        fxState[name] = state and true or false
-        if name == "rainbow" and not state then
-            coreBeam.Color, glowBeam.Color = laserColors(), laserColors()
-        end
-        applyLevel()
-    end
-
-    function self:SetBackground(name)
-        fxState.bg = name
-        flash(Theme.Accent, 0.88)
-        buildBackground()
-    end
-
-    function self:SetPalette(name)
-        for _, p in ipairs(Palettes) do
-            if p[1] == name then
-                applyTheme(p[2], p[3], 0.7)
-                self._paletteName = name
-                local cs = laserColors()
-                if not fxState.rainbow then coreBeam.Color, glowBeam.Color = cs, cs end
-                for _, fn in ipairs(self._onTheme) do pcall(fn) end
-                for _, fn in ipairs(self._hooks) do pcall(fn) end
-                flash(p[2], 0.8)
-                return true
-            end
-        end
-        return false
-    end
-
     -- показать / скрыть
     local visible = false
     local token = 0
     function self:Toggle(state)
         if state == nil then state = not visible end
-        if state == visible then return end
         visible = state
         token += 1
         local my = token
         if visible then
             root.Visible = true
-            rootScale.Scale = baseScale * 0.8
-            main.GroupTransparency = 1
-            tween(rootScale, {Scale = baseScale}, 0.55, Enum.EasingStyle.Back)
-            tween(main, {GroupTransparency = baseAlpha}, 0.35)
-            fxState.laserBoost = 6
-            flash(Theme.Accent, 0.85)
+            tween(rootScale, {Scale = 1}, 0.5, Enum.EasingStyle.Back)
+            tween(main, {GroupTransparency = 0}, 0.3)
         else
-            tween(rootScale, {Scale = baseScale * 0.85}, 0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+            tween(rootScale, {Scale = 0.85}, 0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
             tween(main, {GroupTransparency = 1}, 0.25)
             task.delay(0.28, function()
                 if token == my and not visible then root.Visible = false end
@@ -836,37 +479,6 @@ function Library:CreateWindow(cfg)
         end
     end
 
-    function self:SetScale(s)
-        baseScale = math.clamp(s, 0.5, 1.5)
-        if visible then tween(rootScale, {Scale = baseScale}, 0.4, Enum.EasingStyle.Back) end
-    end
-
-    function self:SetOpacity(a)
-        baseAlpha = math.clamp(a, 0, 0.7)
-        if visible then tween(main, {GroupTransparency = baseAlpha}, 0.3) end
-    end
-
-    -- сворачивание в заголовок
-    local collapsed = false
-    local collapseShift = -(h - 42) / 2
-    function self:Collapse(state)
-        if state == nil then state = not collapsed end
-        if state == collapsed then return end
-        collapsed = state
-        local p = root.Position
-        local dy = state and collapseShift or -collapseShift
-        tween(root, {
-            Size = UDim2.fromOffset(w, state and 42 or h),
-            Position = UDim2.new(p.X.Scale, p.X.Offset, p.Y.Scale, p.Y.Offset + dy),
-        }, 0.5, Enum.EasingStyle.Quint)
-        collapseBtn.Text = state and "+" or "–"
-    end
-
-    function self:ResetPosition()
-        tween(root, {Position = UDim2.new(0.5, 0, 0.5, collapsed and collapseShift or 0)}, 0.5, Enum.EasingStyle.Quint)
-    end
-
-    collapseBtn.MouseButton1Click:Connect(function() self:Collapse() end)
     hideBtn.MouseButton1Click:Connect(function() self:Toggle(false) end)
     makeDraggable(top, root, nil, reg)
 
@@ -884,26 +496,20 @@ function Library:CreateWindow(cfg)
     }, {corner(26)})
     local fabStroke = stroke(Color3.new(1, 1, 1), 2, 0)
     fabStroke.Parent = fab
-    local function fabColors()
-        return ColorSequence.new({
+    local fabGrad = make("UIGradient", {
+        Color = ColorSequence.new({
             ColorSequenceKeypoint.new(0, Theme.Accent), ColorSequenceKeypoint.new(0.5, Theme.Accent2),
             ColorSequenceKeypoint.new(1, Theme.Accent),
-        })
-    end
-    local fabGrad = make("UIGradient", {Color = fabColors(), Parent = fabStroke})
-    table.insert(self._onTheme, function() fabGrad.Color = fabColors() end)
+        }),
+        Parent = fabStroke,
+    })
     local pulse = make("Frame", {
         AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(1, 1),
         BackgroundTransparency = 1, ZIndex = 0, Parent = fab,
     }, {corner(999)})
     local pulseStroke = stroke(Theme.Accent, 2, 0.3)
     pulseStroke.Parent = pulse
-    local fabAcc = 0
-    onFrame(function(dt, t)
-        if not focused then return end
-        fabAcc += dt
-        if fabAcc < 1 / 40 then return end
-        fabAcc = 0
+    onFrame(function(_, t)
         fabGrad.Rotation = (t * 120) % 360
         local p = (t % 1.6) / 1.6
         pulse.Size = UDim2.fromScale(1 + p * 0.7, 1 + p * 0.7)
@@ -928,7 +534,6 @@ function Library:CreateWindow(cfg)
         typedDone = true
     end
 
-    applyLevel()
     self:Toggle(true)
 
     if cfg.Intro ~= false then
@@ -954,7 +559,7 @@ function Library:CreateWindow(cfg)
                 "> " .. fullTitle,
                 "> loading interface ........ ok",
                 "> applying theme ........... ok",
-                "> quality: " .. fxState.level .. (fxState.auto and " (auto)" or ""),
+                "> starting effects ......... ok",
                 "> ready",
             }
             local shown = ""
@@ -987,25 +592,6 @@ function Library:CreateWindow(cfg)
     end
 
     return self
-end
-
--- Каскадное появление элементов страницы
-function Library:_cascade(page, dir)
-    task.defer(function()
-        RunService.Heartbeat:Wait()
-        local n = 0
-        for _, c in ipairs(page:GetChildren()) do
-            if c:IsA("GuiObject") then
-                n += 1
-                if n > 14 then break end
-                local target = c.Position
-                c.Position = target + UDim2.fromOffset(34 * dir, 0)
-                task.delay((n - 1) * 0.03, function()
-                    if c.Parent then tween(c, {Position = target}, 0.45, Enum.EasingStyle.Quint) end
-                end)
-            end
-        end
-    end)
 end
 
 --// ===== Вкладки и элементы =====
@@ -1064,14 +650,11 @@ function Library:AddTab(name)
             tween(t.Button, {BackgroundTransparency = 1, TextColor3 = Theme.SubText})
             tween(t.Stroke, {Transparency = 1})
         end
-        local dir = (index >= (window._currentTab or 0)) and 1 or -1
-        window._currentTab = index
         tab.Selected = true
         group.Visible = true
         group.GroupTransparency = 1
-        group.Position = UDim2.fromOffset(14 * dir, 0)
-        tween(group, {GroupTransparency = 0, Position = UDim2.fromOffset(0, 0)}, 0.45, Enum.EasingStyle.Quint)
-        window:_cascade(page, dir)
+        group.Position = UDim2.fromOffset(26, 0)
+        tween(group, {GroupTransparency = 0, Position = UDim2.fromOffset(0, 0)}, 0.4, Enum.EasingStyle.Quint)
         tween(btn, {BackgroundTransparency = 0.85, TextColor3 = Theme.Text})
         tween(tabStroke, {Transparency = 0.45})
         window:_moveIndicator(index)
@@ -1115,7 +698,6 @@ function Library:AddTab(name)
             TextColor3 = Theme.Text, Font = Theme.Font, TextSize = 14, AutoButtonColor = false, Parent = page,
         }, {corner(8)})
         neon(b)
-        shine(b)
         pressable(b, b)
         b.MouseButton1Click:Connect(function()
             if opts.Callback then task.spawn(opts.Callback) end
@@ -1176,7 +758,6 @@ function Library:AddTab(name)
         function obj:Get() return state end
         click.MouseButton1Click:Connect(function() obj:Set(not state) end)
         render()
-        table.insert(window._hooks, render)
         register(opts, obj)
         return obj
     end
@@ -1356,7 +937,6 @@ function Library:AddTab(name)
 
         header.MouseButton1Click:Connect(function() setOpen(not open) end)
         rebuild()
-        table.insert(window._hooks, rebuild)
         register(opts, obj)
         return obj
     end
@@ -1559,47 +1139,10 @@ function Library:AddConfigTab(title)
     return tab
 end
 
---// ===== Готовая вкладка настроек (внешний вид, эффекты, производительность) =====
-function Library:AddSettingsTab(title)
-    local window = self
-    local tab = self:AddTab(title or "Настройки")
-
-    local names = {}
-    for _, p in ipairs(Palettes) do names[#names + 1] = p[1] end
-
-    tab:AddSection("Внешний вид")
-    tab:AddDropdown({Title = "Цветовая схема", Flag = "ui_palette", Options = names, Default = self._paletteName,
-        Callback = function(v) window:SetPalette(v) end})
-    tab:AddDropdown({Title = "Фон", Flag = "ui_bg", Options = {"Matrix", "Particles", "Grid", "Aurora", "None"}, Default = self.FX.bg,
-        Callback = function(v) window:SetBackground(v) end})
-    tab:AddSlider({Title = "Масштаб (%)", Flag = "ui_scale", Min = 70, Max = 130, Step = 5, Default = 100,
-        Callback = function(v) window:SetScale(v / 100) end})
-    tab:AddSlider({Title = "Прозрачность (%)", Flag = "ui_alpha", Min = 0, Max = 50, Step = 5, Default = 0,
-        Callback = function(v) window:SetOpacity(v / 100) end})
-
-    tab:AddSection("Эффекты")
-    tab:AddToggle({Title = "Лазер по контуру", Flag = "ui_laser", Default = self.FX.laser, Callback = function(v) window:SetEffect("laser", v) end})
-    tab:AddToggle({Title = "Радужный лазер", Flag = "ui_rainbow", Default = false, Callback = function(v) window:SetEffect("rainbow", v) end})
-    tab:AddToggle({Title = "Свечение вокруг окна", Flag = "ui_glow", Default = true, Callback = function(v) window:SetEffect("glow", v) end})
-    tab:AddToggle({Title = "Сканлайн", Flag = "ui_scan", Default = true, Callback = function(v) window:SetEffect("scan", v) end})
-    tab:AddToggle({Title = "Прожектор за курсором", Flag = "ui_spot", Default = true, Callback = function(v) window:SetEffect("spot", v) end})
-
-    tab:AddSection("Производительность")
-    tab:AddDropdown({Title = "Качество", Flag = "ui_quality", Options = {"Auto", "High", "Medium", "Low"},
-        Default = self.FX.auto and "Auto" or self.FX.level, Callback = function(v) window:SetQuality(v) end})
-
-    tab:AddSection("Окно")
-    tab:AddButton({Title = "Свернуть / развернуть", Callback = function() window:Collapse() end})
-    tab:AddButton({Title = "Сбросить позицию", Callback = function() window:ResetPosition() end})
-    tab:AddButton({Title = "Закрыть меню", Callback = function() window:Destroy() end})
-    return tab
-end
-
 --// Пример:
---// local Window = Library:CreateWindow({Title = "RS-HOME | RS-vano", ButtonText = "RS", Folder = "RS-HOME", Preset = "Hacker", Background = "Matrix"})
+--// local Window = Library:CreateWindow({Title = "RS-HOME | RS-vano", ButtonText = "RS", Folder = "RS-HOME", Preset = "Hacker"})
 --// local Main = Window:AddTab("Main")
 --// Main:AddToggle({Title = "Опция", Flag = "opt", Callback = function(v) end})
---// Window:AddSettingsTab()   -- цвета, фон, эффекты, качество
 --// Window:AddConfigTab()
 --// Window:LoadAutoload()
 
