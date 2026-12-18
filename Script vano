@@ -8,11 +8,10 @@ local Window = Library:CreateWindow({
 
 local Tab_Main = Window:AddTab("Main")
 local Tab_Visual = Window:AddTab("Visual")
-local Tab_Config = Window:AddTab("Config")
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local HttpService = game:GetService("HttpService")
+local UserInputService = game:GetService("UserInputService")
 local LocalPlayer = Players.LocalPlayer
 local Camera = workspace.CurrentCamera
 
@@ -278,13 +277,286 @@ Players.PlayerRemoving:Connect(function(player)
     Highlights[player] = nil
 end)
 
--- Хранилище элементов UI для синхронизации при загрузке конфига
-local Controls = {}
+-- Хелпер для перетаскиваемых мобильных кнопок
+local playerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+local function createMobileButton(opts)
+    local oldGui = playerGui:FindFirstChild(opts.GuiName)
+    if oldGui then oldGui:Destroy() end
+
+    local gui = Instance.new("ScreenGui")
+    gui.Name = opts.GuiName
+    gui.ResetOnSpawn = false
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    gui.Enabled = opts.DefaultEnabled or false
+    gui.Parent = playerGui
+
+    local btn = Instance.new("TextButton")
+    btn.Name = opts.ButtonName or "MobileBtn"
+    btn.Size = opts.Size or UDim2.fromOffset(68, 68)
+    btn.Position = opts.Position or UDim2.new(0.82, 0, 0.55, 0)
+    btn.BackgroundColor3 = Color3.fromRGB(30, 30, 35)
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = opts.TextSize or 18
+    btn.Text = opts.Text
+    btn.Active = true
+    btn.Parent = gui
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 16)
+    corner.Parent = btn
+
+    local stroke = Instance.new("UIStroke")
+    stroke.Thickness = 2
+    stroke.Color = Color3.fromRGB(120, 120, 130)
+    stroke.Parent = btn
+
+    local dragging = false
+    local dragMoved = false
+    local dragInput = nil
+    local dragStart = Vector2.zero
+    local startPos = UDim2.new()
+
+    btn.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = true
+            dragMoved = false
+            dragStart = input.Position
+            startPos = btn.Position
+            dragInput = input
+
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End and dragInput == input then
+                    dragging = false
+                    dragInput = nil
+                end
+            end)
+        end
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and input == dragInput then
+            local delta = input.Position - dragStart
+            if delta.Magnitude > 8 then
+                dragMoved = true
+            end
+            btn.Position = UDim2.new(
+                startPos.X.Scale,
+                startPos.X.Offset + delta.X,
+                startPos.Y.Scale,
+                startPos.Y.Offset + delta.Y
+            )
+        end
+    end)
+
+    btn.MouseButton1Click:Connect(function()
+        if dragMoved then
+            dragMoved = false
+            return
+        end
+        if opts.OnClick then
+            opts.OnClick()
+        end
+    end)
+
+    local function setActiveVisual(active)
+        if active then
+            btn.BackgroundColor3 = opts.ActiveColor or Color3.fromRGB(0, 170, 95)
+            stroke.Color = opts.ActiveStroke or Color3.fromRGB(130, 255, 190)
+        else
+            btn.BackgroundColor3 = Color3.fromRGB(30, 30, 35)
+            stroke.Color = Color3.fromRGB(120, 120, 130)
+        end
+    end
+
+    return gui, btn, setActiveVisual
+end
+
+-- Состояния и бинды
+local CamlockEnabled = false
+local CamlockKey = Enum.KeyCode.R
+local CamlockShowMobileBtn = false
+local lockedTarget = nil
+
+local TPWalkEnabled = false
+local TPWalkKey = Enum.KeyCode.T
+local TPWalkShowMobileBtn = false
+local TPWalkDistance = 6
+local TPWalkCooldown = 0.14
+local lastTPWalkTime = 0
+
+local AimToggleRef = nil
+local TPWalkToggleRef = nil
+
+local aimGui, _, setAimBtnVisual = createMobileButton({
+    GuiName = "AimMobileGui",
+    ButtonName = "AimButton",
+    Text = "AIM",
+    Position = UDim2.new(0.82, 0, 0.56, 0),
+    ActiveColor = Color3.fromRGB(0, 170, 95),
+    ActiveStroke = Color3.fromRGB(120, 255, 180)
+})
+
+local tpGui, _, setTPBtnVisual = createMobileButton({
+    GuiName = "TPWalkMobileGui",
+    ButtonName = "TPButton",
+    Text = "TP",
+    Position = UDim2.new(0.82, 0, 0.42, 0),
+    ActiveColor = Color3.fromRGB(0, 150, 210),
+    ActiveStroke = Color3.fromRGB(130, 225, 255)
+})
+
+local function getClosestToCursor()
+    local closestPlayer = nil
+    local shortestDistance = math.huge
+    local cursorPos = UserInputService:GetMouseLocation()
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character then
+            local hrp = player.Character:FindFirstChild("HumanoidRootPart")
+            local hum = player.Character:FindFirstChildOfClass("Humanoid")
+            if hrp and hum and hum.Health > 0 then
+                local screenPos, onScreen = Camera:WorldToViewportPoint(hrp.Position)
+                if onScreen then
+                    local dist = (Vector2.new(screenPos.X, screenPos.Y) - cursorPos).Magnitude
+                    if dist < shortestDistance then
+                        shortestDistance = dist
+                        closestPlayer = player
+                    end
+                end
+            end
+        end
+    end
+
+    return closestPlayer
+end
+
+local function setCamlockState(state)
+    CamlockEnabled = state
+    if CamlockEnabled then
+        lockedTarget = getClosestToCursor()
+    else
+        lockedTarget = nil
+    end
+    setAimBtnVisual(CamlockEnabled)
+    if AimToggleRef and AimToggleRef.Set then
+        pcall(function() AimToggleRef:Set(CamlockEnabled) end)
+    end
+end
+
+local function setTPWalkState(state)
+    TPWalkEnabled = state
+    setTPBtnVisual(TPWalkEnabled)
+    if TPWalkToggleRef and TPWalkToggleRef.Set then
+        pcall(function() TPWalkToggleRef:Set(TPWalkEnabled) end)
+    end
+end
+
+aimGui:FindFirstChild("AimButton").MouseButton1Click:Connect(function()
+    setCamlockState(not CamlockEnabled)
+end)
+
+tpGui:FindFirstChild("TPButton").MouseButton1Click:Connect(function()
+    setTPWalkState(not TPWalkEnabled)
+end)
+
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    if input.KeyCode == CamlockKey then
+        setCamlockState(not CamlockEnabled)
+    elseif input.KeyCode == TPWalkKey then
+        setTPWalkState(not TPWalkEnabled)
+    end
+end)
+
+RunService.RenderStepped:Connect(function()
+    if CamlockEnabled then
+        if not lockedTarget or not lockedTarget.Character then
+            lockedTarget = getClosestToCursor()
+        end
+
+        local char = lockedTarget and lockedTarget.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+
+        if hrp and hum and hum.Health > 0 then
+            Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, hrp.Position)
+        else
+            lockedTarget = getClosestToCursor()
+        end
+    end
+end)
+
+local function performBlinkStep(humanoid, hrp)
+    local moveDir = humanoid.MoveDirection
+    if moveDir.Magnitude < 0.1 then return end
+
+    local flatDir = Vector3.new(moveDir.X, 0, moveDir.Z)
+    if flatDir.Magnitude < 0.01 then return end
+    flatDir = flatDir.Unit
+
+    local origin = hrp.Position
+    local targetPos = origin + flatDir * TPWalkDistance
+
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = { LocalPlayer.Character }
+
+    local hit = workspace:Raycast(origin, flatDir * TPWalkDistance, params)
+    if hit then
+        targetPos = hit.Position - flatDir * 2.5
+    end
+
+    local char = LocalPlayer.Character
+    local currentCF = hrp.CFrame
+    local newCF = CFrame.new(targetPos, targetPos + currentCF.LookVector)
+
+    hrp.AssemblyLinearVelocity = Vector3.new(0, hrp.AssemblyLinearVelocity.Y, 0)
+    if char and char.PrimaryPart then
+        char:PivotTo(newCF)
+    else
+        hrp.CFrame = newCF
+    end
+end
+
+RunService.Heartbeat:Connect(function()
+    if not TPWalkEnabled then return end
+    local now = os.clock()
+    if now - lastTPWalkTime < TPWalkCooldown then return end
+
+    local char = LocalPlayer.Character
+    local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not humanoid or not hrp or humanoid.Health <= 0 then return end
+    if humanoid.MoveDirection.Magnitude < 0.1 then return end
+
+    lastTPWalkTime = now
+    performBlinkStep(humanoid, hrp)
+end)
+
+-- Безопасное добавление бинда под библиотеку my-ui
+local function addSafeKeybind(tab, title, defaultKey, onChanged)
+    local method = tab.AddKeybind or tab.AddBind
+    if method then
+        return method(tab, {
+            Title = title,
+            Default = defaultKey,
+            Callback = function(key)
+                if typeof(key) == "EnumItem" then
+                    onChanged(key)
+                elseif type(key) == "string" and Enum.KeyCode[key] then
+                    onChanged(Enum.KeyCode[key])
+                end
+            end
+        })
+    end
+end
 
 -- Hitbox Features
 Tab_Main:AddSection("Hitbox Features")
 
-Controls.HitboxActive = Tab_Main:AddToggle({
+Tab_Main:AddToggle({
     Title = "Включить Хитбокс",
     Default = false,
     Callback = function(Value)
@@ -292,7 +564,7 @@ Controls.HitboxActive = Tab_Main:AddToggle({
     end
 })
 
-Controls.HitboxSize = Tab_Main:AddSlider({
+Tab_Main:AddSlider({
     Title = "Размер Хитбокса (0 = Минимум)",
     Min = 0,
     Max = 300,
@@ -303,10 +575,80 @@ Controls.HitboxSize = Tab_Main:AddSlider({
     end
 })
 
+-- TP Walk Section inside Main
+Tab_Main:AddSection("TP Walk (Телепортационный шаг)")
+
+TPWalkToggleRef = Tab_Main:AddToggle({
+    Title = "Включить TP Walk",
+    Default = false,
+    Callback = function(Value)
+        setTPWalkState(Value)
+    end
+})
+
+Tab_Main:AddToggle({
+    Title = "Мобильная кнопка TP",
+    Default = false,
+    Callback = function(Value)
+        TPWalkShowMobileBtn = Value
+        tpGui.Enabled = Value
+    end
+})
+
+addSafeKeybind(Tab_Main, "Бинд TP Walk", TPWalkKey, function(newKey)
+    TPWalkKey = newKey
+end)
+
+Tab_Main:AddSlider({
+    Title = "Дистанция шага",
+    Min = 2,
+    Max = 20,
+    Default = TPWalkDistance,
+    Step = 1,
+    Callback = function(Value)
+        TPWalkDistance = Value
+    end
+})
+
+Tab_Main:AddSlider({
+    Title = "Задержка между шагами (сек)",
+    Min = 0.05,
+    Max = 0.6,
+    Default = TPWalkCooldown,
+    Step = 0.05,
+    Callback = function(Value)
+        TPWalkCooldown = Value
+    end
+})
+
+-- AIM
+Tab_Main:AddSection("AIM")
+
+AimToggleRef = Tab_Main:AddToggle({
+    Title = "CAMLOCK",
+    Default = false,
+    Callback = function(Value)
+        setCamlockState(Value)
+    end
+})
+
+Tab_Main:AddToggle({
+    Title = "Мобильная кнопка AIM",
+    Default = false,
+    Callback = function(Value)
+        CamlockShowMobileBtn = Value
+        aimGui.Enabled = Value
+    end
+})
+
+addSafeKeybind(Tab_Main, "Бинд Camlock", CamlockKey, function(newKey)
+    CamlockKey = newKey
+end)
+
 -- ESP Global
 Tab_Visual:AddSection("ESP Global")
 
-Controls.ESPEnabled = Tab_Visual:AddToggle({
+Tab_Visual:AddToggle({
     Title = "ESP Включить",
     Default = false,
     Callback = function(Value)
@@ -317,7 +659,7 @@ Controls.ESPEnabled = Tab_Visual:AddToggle({
 -- Визуальные элементы
 Tab_Visual:AddSection("Визуальные элементы")
 
-Controls.ShowOutline = Tab_Visual:AddToggle({
+Tab_Visual:AddToggle({
     Title = "ESP Обводка (Wallhack)",
     Default = false,
     Callback = function(Value)
@@ -325,7 +667,7 @@ Controls.ShowOutline = Tab_Visual:AddToggle({
     end
 })
 
-Controls.ShowBoxes = Tab_Visual:AddToggle({
+Tab_Visual:AddToggle({
     Title = "Показывать Боксы (Box)",
     Default = true,
     Callback = function(Value)
@@ -333,7 +675,7 @@ Controls.ShowBoxes = Tab_Visual:AddToggle({
     end
 })
 
-Controls.ShowTracers = Tab_Visual:AddToggle({
+Tab_Visual:AddToggle({
     Title = "Показывать Трассеры",
     Default = true,
     Callback = function(Value)
@@ -341,7 +683,7 @@ Controls.ShowTracers = Tab_Visual:AddToggle({
     end
 })
 
-Controls.ShowHealth = Tab_Visual:AddToggle({
+Tab_Visual:AddToggle({
     Title = "Показывать Полосу Здоровья",
     Default = true,
     Callback = function(Value)
@@ -352,7 +694,7 @@ Controls.ShowHealth = Tab_Visual:AddToggle({
 -- Отображение Информации (Текст)
 Tab_Visual:AddSection("Отображение Информации (Текст)")
 
-Controls.ShowNames = Tab_Visual:AddToggle({
+Tab_Visual:AddToggle({
     Title = "Имена Игроков",
     Default = true,
     Callback = function(Value)
@@ -360,7 +702,7 @@ Controls.ShowNames = Tab_Visual:AddToggle({
     end
 })
 
-Controls.ShowDistance = Tab_Visual:AddToggle({
+Tab_Visual:AddToggle({
     Title = "Дистанция",
     Default = true,
     Callback = function(Value)
@@ -368,7 +710,7 @@ Controls.ShowDistance = Tab_Visual:AddToggle({
     end
 })
 
-Controls.ShowHealthPercent = Tab_Visual:AddToggle({
+Tab_Visual:AddToggle({
     Title = "Здоровье в %",
     Default = true,
     Callback = function(Value)
@@ -376,7 +718,7 @@ Controls.ShowHealthPercent = Tab_Visual:AddToggle({
     end
 })
 
-Controls.ShowPlayerState = Tab_Visual:AddToggle({
+Tab_Visual:AddToggle({
     Title = "Состояние (Alive/Dead)",
     Default = true,
     Callback = function(Value)
@@ -387,328 +729,10 @@ Controls.ShowPlayerState = Tab_Visual:AddToggle({
 -- Настройки Обводки
 Tab_Visual:AddSection("Настройки Обводки")
 
-Controls.UseTeamColor = Tab_Visual:AddToggle({
+Tab_Visual:AddToggle({
     Title = "Цвет Обводки по Команде",
     Default = ESP.UseTeamColor,
     Callback = function(Value)
         ESP.UseTeamColor = Value
     end
 })
-
---// Система конфигов (Сохранить / Загрузить / Удалить / Выбор из списка)
-local ConfigFolder = "RS_HOME_Configs"
-local ConfigName = "default"
-
-local function hasFileAPI()
-    return (writefile and readfile and isfile and makefolder and isfolder and delfile and listfiles) and true or false
-end
-
-local function sanitizeConfigName(name)
-    local cleaned = tostring(name or ""):gsub("[\\/:*?\"<>|]", ""):gsub("^%s+", ""):gsub("%s+$", "")
-    if cleaned == "" then
-        return "default"
-    end
-    return cleaned
-end
-
-local function getConfigPath(name)
-    return ConfigFolder .. "/" .. sanitizeConfigName(name) .. ".json"
-end
-
-local function ensureConfigFolder()
-    if not hasFileAPI() then return false end
-    local ok = pcall(function()
-        if not isfolder(ConfigFolder) then
-            makefolder(ConfigFolder)
-        end
-    end)
-    return ok
-end
-
-local function listSavedConfigs()
-    if not hasFileAPI() or not ensureConfigFolder() then
-        return {}
-    end
-    local ok, files = pcall(function()
-        return listfiles(ConfigFolder)
-    end)
-    if not ok or type(files) ~= "table" then
-        return {}
-    end
-
-    local names = {}
-    for _, fullPath in ipairs(files) do
-        local fileName = tostring(fullPath):match("([^/\\]+)$") or tostring(fullPath)
-        if fileName:sub(-5):lower() == ".json" then
-            local cfgName = fileName:sub(1, -6)
-            if cfgName ~= "" then
-                table.insert(names, cfgName)
-            end
-        end
-    end
-    table.sort(names)
-    return names
-end
-
-local function collectConfigData()
-    return {
-        HitboxActive = Controls.HitboxActive and Controls.HitboxActive:Get() or IsHitboxActive,
-        HitboxSize = Controls.HitboxSize and Controls.HitboxSize:Get() or HitboxPartSize,
-        ESPEnabled = Controls.ESPEnabled and Controls.ESPEnabled:Get() or ESP.Enabled,
-        ShowOutline = Controls.ShowOutline and Controls.ShowOutline:Get() or ESP.ShowOutline,
-        ShowBoxes = Controls.ShowBoxes and Controls.ShowBoxes:Get() or ESP.ShowBoxes,
-        ShowTracers = Controls.ShowTracers and Controls.ShowTracers:Get() or ESP.ShowTracers,
-        ShowHealth = Controls.ShowHealth and Controls.ShowHealth:Get() or ESP.ShowHealth,
-        ShowNames = Controls.ShowNames and Controls.ShowNames:Get() or ESP.ShowNames,
-        ShowDistance = Controls.ShowDistance and Controls.ShowDistance:Get() or ESP.ShowDistance,
-        ShowHealthPercent = Controls.ShowHealthPercent and Controls.ShowHealthPercent:Get() or ESP.ShowHealthPercent,
-        ShowPlayerState = Controls.ShowPlayerState and Controls.ShowPlayerState:Get() or ESP.ShowPlayerState,
-        UseTeamColor = Controls.UseTeamColor and Controls.UseTeamColor:Get() or ESP.UseTeamColor
-    }
-end
-
-local function applyConfigData(data)
-    if type(data) ~= "table" then return end
-
-    if data.HitboxSize ~= nil and Controls.HitboxSize then
-        Controls.HitboxSize:Set(tonumber(data.HitboxSize) or HitboxPartSize, false)
-    end
-    if data.HitboxActive ~= nil and Controls.HitboxActive then
-        Controls.HitboxActive:Set(not not data.HitboxActive, false)
-    end
-    if data.ESPEnabled ~= nil and Controls.ESPEnabled then
-        Controls.ESPEnabled:Set(not not data.ESPEnabled, false)
-    end
-    if data.ShowOutline ~= nil and Controls.ShowOutline then
-        Controls.ShowOutline:Set(not not data.ShowOutline, false)
-    end
-    if data.ShowBoxes ~= nil and Controls.ShowBoxes then
-        Controls.ShowBoxes:Set(not not data.ShowBoxes, false)
-    end
-    if data.ShowTracers ~= nil and Controls.ShowTracers then
-        Controls.ShowTracers:Set(not not data.ShowTracers, false)
-    end
-    if data.ShowHealth ~= nil and Controls.ShowHealth then
-        Controls.ShowHealth:Set(not not data.ShowHealth, false)
-    end
-    if data.ShowNames ~= nil and Controls.ShowNames then
-        Controls.ShowNames:Set(not not data.ShowNames, false)
-    end
-    if data.ShowDistance ~= nil and Controls.ShowDistance then
-        Controls.ShowDistance:Set(not not data.ShowDistance, false)
-    end
-    if data.ShowHealthPercent ~= nil and Controls.ShowHealthPercent then
-        Controls.ShowHealthPercent:Set(not not data.ShowHealthPercent, false)
-    end
-    if data.ShowPlayerState ~= nil and Controls.ShowPlayerState then
-        Controls.ShowPlayerState:Set(not not data.ShowPlayerState, false)
-    end
-    if data.UseTeamColor ~= nil and Controls.UseTeamColor then
-        Controls.UseTeamColor:Set(not not data.UseTeamColor, false)
-    end
-end
-
-Tab_Config:AddSection("Название конфига")
-
-local ConfigStatusLabel = Tab_Config:AddLabel("Текущий конфиг: " .. ConfigName)
-
-local nameRow = Instance.new("Frame")
-nameRow.Size = UDim2.new(1, 0, 0, 38)
-nameRow.BackgroundColor3 = Color3.fromRGB(34, 34, 46)
-nameRow.BorderSizePixel = 0
-nameRow.Parent = Tab_Config.Page
-
-local nameCorner = Instance.new("UICorner")
-nameCorner.CornerRadius = UDim.new(0, 8)
-nameCorner.Parent = nameRow
-
-local nameBox = Instance.new("TextBox")
-nameBox.Size = UDim2.new(1, -20, 1, 0)
-nameBox.Position = UDim2.fromOffset(10, 0)
-nameBox.BackgroundTransparency = 1
-nameBox.PlaceholderText = "Введите название конфига (например: legit)"
-nameBox.Text = ConfigName
-nameBox.TextColor3 = Color3.fromRGB(240, 240, 250)
-nameBox.PlaceholderColor3 = Color3.fromRGB(150, 150, 170)
-nameBox.Font = Enum.Font.GothamMedium
-nameBox.TextSize = 13
-nameBox.TextXAlignment = Enum.TextXAlignment.Left
-nameBox.ClearTextOnFocus = false
-nameBox.Parent = nameRow
-
-nameBox.FocusLost:Connect(function()
-    ConfigName = sanitizeConfigName(nameBox.Text)
-    nameBox.Text = ConfigName
-    ConfigStatusLabel:Set("Выбран конфиг: " .. ConfigName)
-end)
-
-Tab_Config:AddSection("Действия")
-
-local refreshConfigList -- объявим заранее, чтобы вызывать из кнопок
-
-local function loadConfigByName(targetName)
-    ConfigName = sanitizeConfigName(targetName)
-    nameBox.Text = ConfigName
-    if not hasFileAPI() then
-        ConfigStatusLabel:Set("Ошибка: экзекутор не поддерживает файловую систему")
-        return
-    end
-    local path = getConfigPath(ConfigName)
-    if not isfile(path) then
-        ConfigStatusLabel:Set("Конфиг не найден: " .. ConfigName)
-        return
-    end
-    local ok, decoded = pcall(function()
-        return HttpService:JSONDecode(readfile(path))
-    end)
-    if ok and type(decoded) == "table" then
-        applyConfigData(decoded)
-        ConfigStatusLabel:Set("Загружен конфиг: " .. ConfigName)
-    else
-        ConfigStatusLabel:Set("Ошибка чтения конфига")
-    end
-end
-
-Tab_Config:AddButton({
-    Title = "Сохранить конфиг",
-    Callback = function()
-        ConfigName = sanitizeConfigName(nameBox.Text)
-        nameBox.Text = ConfigName
-        if not ensureConfigFolder() then
-            ConfigStatusLabel:Set("Ошибка: экзекутор не поддерживает файловую систему")
-            return
-        end
-        local path = getConfigPath(ConfigName)
-        local ok, err = pcall(function()
-            writefile(path, HttpService:JSONEncode(collectConfigData()))
-        end)
-        if ok then
-            ConfigStatusLabel:Set("Сохранено: " .. ConfigName .. ".json")
-            if refreshConfigList then refreshConfigList() end
-        else
-            ConfigStatusLabel:Set("Ошибка сохранения: " .. tostring(err))
-        end
-    end
-})
-
-Tab_Config:AddButton({
-    Title = "Загрузить конфиг",
-    Callback = function()
-        loadConfigByName(nameBox.Text)
-    end
-})
-
-Tab_Config:AddButton({
-    Title = "Удалить конфиг",
-    Callback = function()
-        ConfigName = sanitizeConfigName(nameBox.Text)
-        nameBox.Text = ConfigName
-        if not hasFileAPI() then
-            ConfigStatusLabel:Set("Ошибка: экзекутор не поддерживает файловую систему")
-            return
-        end
-        local path = getConfigPath(ConfigName)
-        if not isfile(path) then
-            ConfigStatusLabel:Set("Нечего удалять, конфиг не найден: " .. ConfigName)
-            return
-        end
-        local ok, err = pcall(function()
-            delfile(path)
-        end)
-        if ok then
-            ConfigStatusLabel:Set("Удалён конфиг: " .. ConfigName)
-            if refreshConfigList then refreshConfigList() end
-        else
-            ConfigStatusLabel:Set("Ошибка удаления: " .. tostring(err))
-        end
-    end
-})
-
-Tab_Config:AddSection("Сохранённые конфиги")
-
-local configListHolder = Instance.new("Frame")
-configListHolder.Name = "ConfigListHolder"
-configListHolder.Size = UDim2.new(1, 0, 0, 0)
-configListHolder.AutomaticSize = Enum.AutomaticSize.Y
-configListHolder.BackgroundTransparency = 1
-configListHolder.BorderSizePixel = 0
-configListHolder.Parent = Tab_Config.Page
-
-local configListLayout = Instance.new("UIListLayout")
-configListLayout.Padding = UDim.new(0, 6)
-configListLayout.SortOrder = Enum.SortOrder.LayoutOrder
-configListLayout.Parent = configListHolder
-
-refreshConfigList = function()
-    for _, child in ipairs(configListHolder:GetChildren()) do
-        if child:IsA("GuiObject") then
-            child:Destroy()
-        end
-    end
-
-    if not hasFileAPI() then
-        local errLbl = Instance.new("TextLabel")
-        errLbl.Size = UDim2.new(1, 0, 0, 32)
-        errLbl.BackgroundColor3 = Color3.fromRGB(34, 34, 46)
-        errLbl.Text = "  Файловая система недоступна в экзекуторе"
-        errLbl.TextColor3 = Color3.fromRGB(150, 150, 170)
-        errLbl.Font = Enum.Font.GothamMedium
-        errLbl.TextSize = 13
-        errLbl.TextXAlignment = Enum.TextXAlignment.Left
-        errLbl.Parent = configListHolder
-        local c = Instance.new("UICorner")
-        c.CornerRadius = UDim.new(0, 8)
-        c.Parent = errLbl
-        return
-    end
-
-    local saved = listSavedConfigs()
-    if #saved == 0 then
-        local emptyLbl = Instance.new("TextLabel")
-        emptyLbl.Size = UDim2.new(1, 0, 0, 32)
-        emptyLbl.BackgroundColor3 = Color3.fromRGB(34, 34, 46)
-        emptyLbl.Text = "  Сохранённых конфигов пока нет"
-        emptyLbl.TextColor3 = Color3.fromRGB(150, 150, 170)
-        emptyLbl.Font = Enum.Font.GothamMedium
-        emptyLbl.TextSize = 13
-        emptyLbl.TextXAlignment = Enum.TextXAlignment.Left
-        emptyLbl.Parent = configListHolder
-        local c = Instance.new("UICorner")
-        c.CornerRadius = UDim.new(0, 8)
-        c.Parent = emptyLbl
-        return
-    end
-
-    for _, cfgName in ipairs(saved) do
-        local isSelected = (cfgName == ConfigName)
-        local btn = Instance.new("TextButton")
-        btn.Size = UDim2.new(1, 0, 0, 36)
-        btn.BackgroundColor3 = isSelected and Color3.fromRGB(120, 95, 255) or Color3.fromRGB(34, 34, 46)
-        btn.Text = (isSelected and "▸ " or "  ") .. cfgName
-        btn.TextColor3 = Color3.fromRGB(240, 240, 250)
-        btn.Font = Enum.Font.GothamMedium
-        btn.TextSize = 13
-        btn.TextXAlignment = Enum.TextXAlignment.Left
-        btn.AutoButtonColor = true
-        btn.Parent = configListHolder
-
-        local c = Instance.new("UICorner")
-        c.CornerRadius = UDim.new(0, 8)
-        c.Parent = btn
-
-        btn.MouseButton1Click:Connect(function()
-            loadConfigByName(cfgName)
-            refreshConfigList()
-        end)
-    end
-end
-
-Tab_Config:AddButton({
-    Title = "Обновить список конфигов",
-    Callback = function()
-        refreshConfigList()
-        ConfigStatusLabel:Set("Список конфигов обновлён")
-    end
-})
-
-refreshConfigList()
