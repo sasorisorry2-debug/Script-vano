@@ -1018,7 +1018,6 @@ function Library:AddTab(name)
         group.GroupTransparency = 1
         group.Position = UDim2.fromOffset(14 * dir, 0)
         tween(group, {GroupTransparency = 0, Position = UDim2.fromOffset(0, 0)}, 0.45, Enum.EasingStyle.Quint)
-        window:_cascade(page, dir)
         tween(btn, {BackgroundTransparency = 0.85, TextColor3 = Theme.Text})
         tween(tabStroke, {Transparency = 0.45})
         window:_moveIndicator(index)
