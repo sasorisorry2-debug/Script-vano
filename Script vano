@@ -196,13 +196,21 @@ RunService.RenderStepped:Connect(function()
     end
 end)
 
---// Movement State (Fly V3/V4 + Speed + TP Walk)
+Players.PlayerRemoving:Connect(function(player)
+    if ESPObjects[player] then
+        for _, obj in pairs(ESPObjects[player]) do obj:Remove() end
+        ESPObjects[player] = nil
+    end
+    if Highlights[player] then Highlights[player]:Destroy(); Highlights[player] = nil end
+end)
+
+--// Movement State (Fly V3/V4 + TP Walk)
 local flyEnabled, flying, nowe, tpwalking = false, false, false, false
 local useV3Method, noclipFly = true, true
 local flySpeed, speeds, rotationSpeed = 50, 1, 0.03
 local flyKey = Enum.KeyCode.F
 local verticalOffset = 0
-local bodyVelocity, bodyGyro, flyConn, noclipConn, animConn, stateConn
+local bodyVelocity, bodyGyro, flyConn, noclipConn
 local origCollisions = {}
 local lastLook = Vector3.new(0, 0, -1)
 
@@ -228,18 +236,13 @@ local function getRoot(c) c = c or getChar(); return c and (c:FindFirstChild("Hu
 
 local function getControlModule()
     local ok, mod = pcall(function()
-        local ps = LocalPlayer:FindFirstChild("PlayerScripts")
-        local pm = ps and ps:FindFirstChild("PlayerModule")
-        local cm = pm and pm:FindFirstChild("ControlModule")
-        return cm and require(cm) or nil
+        return require(LocalPlayer:WaitForChild("PlayerScripts"):WaitForChild("PlayerModule"):WaitForChild("ControlModule"))
     end)
     return ok and mod or nil
 end
 
 local function cleanupMovers()
     if flyConn then flyConn:Disconnect(); flyConn = nil end
-    if animConn then animConn:Disconnect(); animConn = nil end
-    if stateConn then stateConn:Disconnect(); stateConn = nil end
     if bodyVelocity then bodyVelocity:Destroy(); bodyVelocity = nil end
     if bodyGyro then bodyGyro:Destroy(); bodyGyro = nil end
 end
@@ -249,9 +252,7 @@ local function disableNoclip()
     local c = getChar()
     if c then
         for _, p in ipairs(c:GetDescendants()) do
-            if p:IsA("BasePart") then
-                if origCollisions[p] ~= nil then p.CanCollide = origCollisions[p] end
-            end
+            if p:IsA("BasePart") and origCollisions[p] ~= nil then p.CanCollide = origCollisions[p] end
         end
     end
     table.clear(origCollisions)
@@ -415,9 +416,9 @@ end)
 
 --// Main
 Tab_Main:AddSection("Status")
-Tab_Main:AddLabel("Separate windows: Movement & Aim")
+Tab_Main:AddLabel("Movement & Aim are in separate tabs")
 
---// Movement (Fly + Speed + TP Walk)
+--// Movement
 Tab_Movement:AddSection("Fly")
 UIRefs.FlyToggle = Tab_Movement:AddToggle({ Title = "Fly Enable", Flag = "fly_enabled", Default = false, Callback = function(v) setFlyState(v) end })
 UIRefs.FlyFloatToggle = Tab_Movement:AddToggle({ Title = "Fly Float Button", Flag = "fly_float_btn", Default = false, Callback = function(v) FlyFloat:SetVisible(v) end })
@@ -436,7 +437,7 @@ Tab_Movement:AddKeybind({ Title = "TP Walk Keybind", Flag = "tpwalk_key", Defaul
 UIRefs.TPDistanceSlider = Tab_Movement:AddSlider({ Title = "TP Distance", Flag = "tpwalk_dist", Min = 2, Max = 20, Default = TPWalkDistance, Step = 1, Callback = function(v) TPWalkDistance = v end })
 UIRefs.TPCooldownSlider = Tab_Movement:AddSlider({ Title = "TP Cooldown", Flag = "tpwalk_cd", Min = 0.05, Max = 0.6, Default = TPWalkCooldown, Step = 0.05, Callback = function(v) TPWalkCooldown = v end })
 
---// Aim (Camlock + Hitbox)
+--// Aim
 Tab_Aim:AddSection("Camlock")
 UIRefs.AimToggle = Tab_Aim:AddToggle({ Title = "Camlock", Flag = "camlock_enabled", Default = false, Callback = function(v) setCamlockState(v) end })
 UIRefs.AimMobileToggle = Tab_Aim:AddToggle({ Title = "Aim Float Button", Flag = "camlock_mobile_btn", Default = false, Callback = function(v) AimFloat:SetVisible(v) end })
