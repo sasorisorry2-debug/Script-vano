@@ -9,6 +9,10 @@ local Window = Library:CreateWindow({
     ToggleKey = Enum.KeyCode.RightShift,
 })
 
+-- Validate the UI API early so a library mismatch produces a clear message.
+assert(type(Window.AddTab) == "function", "RS-HOME: UI library has no AddTab method")
+assert(type(Window.AddFloatButton) == "function", "RS-HOME: UI library has no AddFloatButton method")
+
 --// Tabs
 local Tab_Main = Window:AddTab("Main")
 local Tab_Movement = Window:AddTab("Movement")
@@ -168,14 +172,32 @@ local ESP = {
 local ESPObjects = {}
 local Highlights = {}
 
+-- Drawing is not exposed by every executor. Keep ESP from crashing when absent.
+local DrawingAPI = Drawing
+local DrawingAvailable = DrawingAPI ~= nil and type(DrawingAPI.new) == "function"
 local function newDrawing(drawingType, props)
-    local obj = Drawing.new(drawingType)
+    local obj
+    if DrawingAvailable then
+        local ok, result = pcall(function() return DrawingAPI.new(drawingType) end)
+        if ok and result then
+            obj = result
+        else
+            DrawingAvailable = false
+        end
+    end
+
+    if not obj then
+        -- No-op object: the menu and Highlight outline still work without Drawing API.
+        obj = {Visible = false}
+        function obj:Remove() end
+    end
+
     for key, value in pairs(props) do
-        obj[key] = value
+        pcall(function() obj[key] = value end)
     end
-    if obj.AlwaysOnTop ~= nil then
-        obj.AlwaysOnTop = false
-    end
+    pcall(function()
+        if obj.AlwaysOnTop ~= nil then obj.AlwaysOnTop = false end
+    end)
     return obj
 end
 
@@ -262,8 +284,8 @@ RunService.RenderStepped:Connect(function()
             local rootPart = character and character:FindFirstChild("HumanoidRootPart")
 
             if character and humanoid and humanoid.Health > 0 and rootPart then
-                updateHighlight(player, character)
                 if isDrawingEnabled then
+                    updateHighlight(player, character)
                     local success, cframe, size = pcall(function()
                         return character:GetBoundingBox()
                     end)
@@ -339,6 +361,7 @@ RunService.RenderStepped:Connect(function()
                     end
                 else
                     hideAllDrawing(ESPObjects[player])
+                    cleanupHighlight(player)
                 end
             else
                 hideAllDrawing(ESPObjects[player])
@@ -520,6 +543,46 @@ local Fly = {
     OriginalCollisions = {},
 }
 
+-- Mobile vertical flight controls (hold to rise / descend).
+local FlyControlsGui = Instance.new("ScreenGui")
+FlyControlsGui.Name = "RSHomeFlyControls"
+FlyControlsGui.ResetOnSpawn = false
+FlyControlsGui.IgnoreGuiInset = true
+FlyControlsGui.Enabled = false
+FlyControlsGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local function makeFlyHoldButton(name, text, position, stateName)
+    local button = Instance.new("TextButton")
+    button.Name = name
+    button.AnchorPoint = Vector2.new(0.5, 0.5)
+    button.Size = UDim2.fromOffset(64, 64)
+    button.Position = position
+    button.BackgroundColor3 = Color3.fromRGB(35, 45, 60)
+    button.BackgroundTransparency = 0.12
+    button.Text = text
+    button.TextColor3 = Color3.new(1, 1, 1)
+    button.TextSize = 28
+    button.Font = Enum.Font.GothamBold
+    button.AutoButtonColor = true
+    button.Active = true
+    button.Parent = FlyControlsGui
+
+    button.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            Fly[stateName] = true
+        end
+    end)
+    button.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            Fly[stateName] = false
+        end
+    end)
+    return button
+end
+
+makeFlyHoldButton("FlyUp", "▲", UDim2.new(1, -54, 1, -190), "Up")
+makeFlyHoldButton("FlyDown", "▼", UDim2.new(1, -54, 1, -112), "Down")
+
 local function FlyGetCharacter()
     local character = LocalPlayer.Character
     if not character then return nil end
@@ -562,6 +625,7 @@ local function FlyStop()
     if Fly.BodyGyro then Fly.BodyGyro:Destroy(); Fly.BodyGyro = nil end
     Fly.Up = false
     Fly.Down = false
+    FlyControlsGui.Enabled = false
     if Fly.Noclip then FlySetNoclip(false) end
     safeSetRef(UIRefs.FlyToggle, false)
 end
@@ -572,6 +636,7 @@ local function FlyStart()
     if not character then return end
 
     Fly.Enabled = true
+    FlyControlsGui.Enabled = true
     Fly.BodyVelocity = Instance.new("BodyVelocity")
     Fly.BodyVelocity.MaxForce = Vector3.new(1e9, 1e9, 1e9)
     Fly.BodyVelocity.Velocity = Vector3.zero
@@ -585,16 +650,16 @@ local function FlyStart()
 
     Fly.InputBegan = UserInputService.InputBegan:Connect(function(input, processed)
         if processed then return end
-        if input.KeyCode == Enum.KeyCode.Space then
+        if input.KeyCode == Enum.KeyCode.Space or input.KeyCode == Enum.KeyCode.E then
             Fly.Up = true
-        elseif input.KeyCode == Enum.KeyCode.LeftControl then
+        elseif input.KeyCode == Enum.KeyCode.LeftControl or input.KeyCode == Enum.KeyCode.Q then
             Fly.Down = true
         end
     end)
     Fly.InputEnded = UserInputService.InputEnded:Connect(function(input)
-        if input.KeyCode == Enum.KeyCode.Space then
+        if input.KeyCode == Enum.KeyCode.Space or input.KeyCode == Enum.KeyCode.E then
             Fly.Up = false
-        elseif input.KeyCode == Enum.KeyCode.LeftControl then
+        elseif input.KeyCode == Enum.KeyCode.LeftControl or input.KeyCode == Enum.KeyCode.Q then
             Fly.Down = false
         end
     end)
