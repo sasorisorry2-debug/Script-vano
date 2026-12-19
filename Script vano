@@ -10,8 +10,6 @@ local Window = Library:CreateWindow({
 })
 
 local Tab_Main = Window:AddTab("Main")
-local Tab_Movement = Window:AddTab("Movement")
-local Tab_Aim = Window:AddTab("Aim")
 local Tab_Visual = Window:AddTab("Visual")
 
 local Players = game:GetService("Players")
@@ -48,10 +46,13 @@ RunService.RenderStepped:Connect(function()
             if character then
                 local humanoid = character:FindFirstChildOfClass("Humanoid")
                 local rootPart = character:FindFirstChild("HumanoidRootPart")
+
                 if humanoid and rootPart and humanoid.Health > 0 then
                     local userId = player.UserId
                     if IsHitboxActive and HitboxPartSize > 0 then
-                        if not OriginalSizes[userId] then OriginalSizes[userId] = rootPart.Size end
+                        if not OriginalSizes[userId] then
+                            OriginalSizes[userId] = rootPart.Size
+                        end
                         rootPart.Size = Vector3.new(HitboxPartSize, HitboxPartSize, HitboxPartSize)
                         rootPart.Transparency = 0.95
                         rootPart.BrickColor = BrickColor.new("Really red")
@@ -69,6 +70,7 @@ RunService.RenderStepped:Connect(function()
         end
     end
 end)
+
 Players.PlayerRemoving:Connect(ResetPlayerRootPart)
 
 --// ESP
@@ -79,22 +81,25 @@ local COLOR_INFO_TEXT = Color3.fromRGB(0, 255, 0)
 local COLOR_FRIEND = Color3.fromRGB(0, 0, 255)
 local COLOR_ENEMY = Color3.fromRGB(255, 0, 0)
 
-local function getHealthColor(hp)
-    if hp > 0.7 then return Color3.fromRGB(0, 255, 0)
-    elseif hp > 0.3 then return Color3.fromRGB(255, 165, 0)
+local function getHealthColor(healthPercent)
+    if healthPercent > 0.7 then return Color3.fromRGB(0, 255, 0)
+    elseif healthPercent > 0.3 then return Color3.fromRGB(255, 165, 0)
     else return Color3.fromRGB(255, 0, 0) end
 end
 
 local ESP = {
-    Enabled = false, ShowBoxes = true, ShowNames = true, ShowTracers = true,
+    Enabled = false,
+    ShowBoxes = true, ShowNames = true, ShowTracers = true,
     ShowHealth = true, ShowDistance = true, ShowHealthPercent = true,
     ShowPlayerState = true, ShowOutline = false, UseTeamColor = true,
-    HealthColorFunction = getHealthColor
+    HealthColorMode = "gradient", HealthColorFunction = getHealthColor
 }
-local ESPObjects, Highlights = {}, {}
 
-local function newDrawing(t, props)
-    local obj = Drawing.new(t)
+local ESPObjects = {}
+local Highlights = {}
+
+local function newDrawing(drawingType, props)
+    local obj = Drawing.new(drawingType)
     for k, v in pairs(props) do obj[k] = v end
     if obj.AlwaysOnTop ~= nil then obj.AlwaysOnTop = false end
     return obj
@@ -112,86 +117,150 @@ end
 
 local function getBoxScreenPoints(cframe, size)
     local half = size / 2
-    local points, visible = {}, true
-    for x = -1, 1, 2 do for y = -1, 1, 2 do for z = -1, 1, 2 do
-        local sp, onScreen = Camera:WorldToViewportPoint(cframe * Vector3.new(half.X * x, half.Y * y, half.Z * z))
-        if not onScreen then visible = false end
-        table.insert(points, Vector2.new(sp.X, sp.Y))
-    end end end
+    local points = {}
+    local visible = true
+    for x = -1, 1, 2 do
+        for y = -1, 1, 2 do
+            for z = -1, 1, 2 do
+                local corner = cframe * Vector3.new(half.X * x, half.Y * y, half.Z * z)
+                local screenPos, onScreen = Camera:WorldToViewportPoint(corner)
+                if not onScreen then visible = false end
+                table.insert(points, Vector2.new(screenPos.X, screenPos.Y))
+            end
+        end
+    end
     return points, visible
 end
 
-local function hideAllDrawing(d)
-    d.Box.Visible = false; d.Name.Visible = false; d.Tracer.Visible = false; d.HealthBar.Visible = false; d.InfoText.Visible = false
+local function hideAllDrawing(data)
+    data.Box.Visible = false
+    data.Name.Visible = false
+    data.Tracer.Visible = false
+    data.HealthBar.Visible = false
+    data.InfoText.Visible = false
+end
+
+local function cleanupHighlight(player)
+    local highlight = Highlights[player]
+    if highlight then highlight.Enabled = false end
 end
 
 local function updateHighlight(player, character)
-    local h = Highlights[player]
-    if not h then
-        h = Instance.new("Highlight"); h.RobloxLocked = true; h.Name = "OutlineESP"; h.Parent = character
-        Highlights[player] = h
+    local highlight = Highlights[player]
+    if not highlight then
+        highlight = Instance.new("Highlight")
+        highlight.RobloxLocked = true
+        highlight.Name = "OutlineESP"
+        highlight.Parent = character
+        Highlights[player] = highlight
     end
-    h.Adornee = character; h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.Adornee = character
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
     if ESP.ShowOutline then
-        h.Enabled = true
-        h.FillColor = ESP.UseTeamColor and player.TeamColor.Color or (player.Team == LocalPlayer.Team and COLOR_FRIEND or COLOR_ENEMY)
+        highlight.Enabled = true
+        local targetColor = ESP.UseTeamColor and player.TeamColor.Color or (player.Team == LocalPlayer.Team and COLOR_FRIEND or COLOR_ENEMY)
+        highlight.FillColor = targetColor
     else
-        h.Enabled = false
+        highlight.Enabled = false
     end
 end
 
 RunService.RenderStepped:Connect(function()
-    if not ESP.Enabled then
-        for _, d in pairs(ESPObjects) do hideAllDrawing(d) end
+    local isDrawingEnabled = ESP.Enabled
+    if not isDrawingEnabled then
+        for _, data in pairs(ESPObjects) do hideAllDrawing(data) end
     end
+
     local screenCenter = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y)
+
     for _, player in ipairs(Players:GetPlayers()) do
         if player ~= LocalPlayer then
-            local char = player.Character
-            local hum = char and char:FindFirstChildOfClass("Humanoid")
-            local hrp = char and char:FindFirstChild("HumanoidRootPart")
-            if char and hum and hum.Health > 0 and hrp then
-                updateHighlight(player, char)
-                if ESP.Enabled then
-                    local ok, cf, sz = pcall(char.GetBoundingBox, char)
-                    if ok and cf and sz then
-                        local pts, vis = getBoxScreenPoints(cf, sz)
-                        if not vis then
+            local character = player.Character
+            local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+            local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+
+            if character and humanoid and humanoid.Health > 0 and rootPart then
+                updateHighlight(player, character)
+
+                if isDrawingEnabled then
+                    local success, cframe, size = pcall(character.GetBoundingBox, character)
+                    if success and cframe and size then
+                        local points, visible = getBoxScreenPoints(cframe, size)
+                        if not visible then
                             if ESPObjects[player] then hideAllDrawing(ESPObjects[player]) end
                         else
-                            local d = ESPObjects[player] or createESPElements()
-                            ESPObjects[player] = d
+                            local data = ESPObjects[player] or createESPElements()
+                            ESPObjects[player] = data
+
                             local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
-                            for _, pt in ipairs(pts) do
-                                minX = math.min(minX, pt.X); minY = math.min(minY, pt.Y)
-                                maxX = math.max(maxX, pt.X); maxY = math.max(maxY, pt.Y)
+                            for _, pt in ipairs(points) do
+                                minX = math.min(minX, pt.X)
+                                minY = math.min(minY, pt.Y)
+                                maxX = math.max(maxX, pt.X)
+                                maxY = math.max(maxY, pt.Y)
                             end
-                            local bw, bh = maxX - minX, maxY - minY
-                            local sw, sx = bw * 0.7, minX + (bw - bw * 0.7) / 2
-                            local ratio = math.clamp(hum.Health / hum.MaxHealth, 0, 1)
-                            local lhrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-                            local dist = lhrp and (math.floor((lhrp.Position - hrp.Position).Magnitude) .. "m") or "∞"
-                            d.Box.Visible = ESP.ShowBoxes
-                            if ESP.ShowBoxes then d.Box.Position = Vector2.new(sx, minY); d.Box.Size = Vector2.new(sw, bh); d.Box.Color = COLOR_BOX end
-                            d.Name.Visible = ESP.ShowNames
-                            if ESP.ShowNames then d.Name.Text = player.Name; d.Name.Position = Vector2.new(sx + sw / 2, minY - 20); d.Name.Color = COLOR_NAME end
-                            d.Tracer.Visible = ESP.ShowTracers
-                            if ESP.ShowTracers then d.Tracer.From = screenCenter; d.Tracer.To = Vector2.new(sx + sw / 2, maxY); d.Tracer.Color = COLOR_TRACER end
-                            d.HealthBar.Visible = ESP.ShowHealth
-                            if ESP.ShowHealth then d.HealthBar.Color = ESP.HealthColorFunction(ratio); d.HealthBar.From = Vector2.new(sx - 6, maxY); d.HealthBar.To = Vector2.new(sx - 6, maxY - bh * ratio) end
-                            local info = {}
-                            if ESP.ShowDistance then table.insert(info, dist) end
-                            if ESP.ShowHealthPercent then table.insert(info, math.floor(ratio * 100) .. "%") end
-                            if ESP.ShowPlayerState then table.insert(info, "Alive") end
-                            d.InfoText.Visible = #info > 0
-                            if #info > 0 then d.InfoText.Text = table.concat(info, " | "); d.InfoText.Position = Vector2.new(sx + sw / 2, maxY + 10); d.InfoText.Color = COLOR_INFO_TEXT end
+
+                            local boxWidth, boxHeight = maxX - minX, maxY - minY
+                            local slimWidth = boxWidth * 0.7
+                            local slimX = minX + (boxWidth - slimWidth) / 2
+                            local healthRatio = math.clamp(humanoid.Health / humanoid.MaxHealth, 0, 1)
+
+                            local localRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+                            local distance = localRoot and rootPart and math.floor((localRoot.Position - rootPart.Position).Magnitude) .. "m" or "∞"
+                            local healthPercent = math.floor(healthRatio * 100)
+                            local playerState = humanoid.Health > 0 and "Alive" or "Dead"
+
+                            data.Box.Visible = ESP.ShowBoxes
+                            if ESP.ShowBoxes then
+                                data.Box.Position = Vector2.new(slimX, minY)
+                                data.Box.Size = Vector2.new(slimWidth, boxHeight)
+                                data.Box.Color = COLOR_BOX
+                            end
+
+                            data.Name.Visible = ESP.ShowNames
+                            if ESP.ShowNames then
+                                data.Name.Text = player.Name
+                                data.Name.Position = Vector2.new(slimX + slimWidth / 2, minY - 20)
+                                data.Name.Color = COLOR_NAME
+                            end
+
+                            data.Tracer.Visible = ESP.ShowTracers
+                            if ESP.ShowTracers then
+                                data.Tracer.From = screenCenter
+                                data.Tracer.To = Vector2.new(slimX + slimWidth / 2, maxY)
+                                data.Tracer.Color = COLOR_TRACER
+                            end
+
+                            data.HealthBar.Visible = ESP.ShowHealth
+                            if ESP.ShowHealth then
+                                local barHeight = boxHeight * healthRatio
+                                data.HealthBar.Color = ESP.HealthColorFunction(healthRatio)
+                                data.HealthBar.From = Vector2.new(slimX - 6, maxY)
+                                data.HealthBar.To = Vector2.new(slimX - 6, maxY - barHeight)
+                            end
+
+                            local infoParts = {}
+                            if ESP.ShowDistance then table.insert(infoParts, distance) end
+                            if ESP.ShowHealthPercent then table.insert(infoParts, string.format("%d%%", healthPercent)) end
+                            if ESP.ShowPlayerState then table.insert(infoParts, playerState) end
+
+                            data.InfoText.Visible = #infoParts > 0
+                            if #infoParts > 0 then
+                                data.InfoText.Text = table.concat(infoParts, " | ")
+                                data.InfoText.Position = Vector2.new(slimX + slimWidth / 2, maxY + 10)
+                                data.InfoText.Color = COLOR_INFO_TEXT
+                            end
                         end
                     end
+                else
+                    if ESPObjects[player] then hideAllDrawing(ESPObjects[player]) end
                 end
             else
                 if ESPObjects[player] then hideAllDrawing(ESPObjects[player]) end
-                if Highlights[player] then Highlights[player].Enabled = false end
+                cleanupHighlight(player)
             end
+        else
+            cleanupHighlight(player)
         end
     end
 end)
@@ -201,190 +270,116 @@ Players.PlayerRemoving:Connect(function(player)
         for _, obj in pairs(ESPObjects[player]) do obj:Remove() end
         ESPObjects[player] = nil
     end
-    if Highlights[player] then Highlights[player]:Destroy(); Highlights[player] = nil end
+    local highlight = Highlights[player]
+    if highlight then highlight:Destroy() end
+    Highlights[player] = nil
 end)
 
---// Movement State (Fly V3/V4 + TP Walk)
-local flyEnabled, flying, nowe, tpwalking = false, false, false, false
-local useV3Method, noclipFly = true, true
-local flySpeed, speeds, rotationSpeed = 50, 1, 0.03
-local flyKey = Enum.KeyCode.F
-local verticalOffset = 0
-local bodyVelocity, bodyGyro, flyConn, noclipConn
-local origCollisions = {}
-local lastLook = Vector3.new(0, 0, -1)
-
-local TPWalkEnabled = false
-local TPWalkKey = Enum.KeyCode.T
-local TPWalkDistance, TPWalkCooldown, lastTPWalkTime = 6, 0.14, 0
-
---// Aim State
+--// Состояния Camlock & TP Walk
 local CamlockEnabled = false
 local CamlockKey = Enum.KeyCode.R
 local lockedTarget = nil
 
+local TPWalkEnabled = false
+local TPWalkKey = Enum.KeyCode.T
+local TPWalkDistance = 6
+local TPWalkCooldown = 0.14
+local lastTPWalkTime = 0
+
 local UIRefs = {}
 
-local AimFloat = Window:AddFloatButton({ Name = "AimFloat", Text = "AIM", Flag = "pos_aim_btn", Position = UDim2.new(0.82, 0, 0.56, 0), Color = Color3.fromRGB(0, 255, 140), Visible = false })
-local TPFloat  = Window:AddFloatButton({ Name = "TPFloat",  Text = "TP",  Flag = "pos_tp_btn",  Position = UDim2.new(0.82, 0, 0.42, 0), Color = Color3.fromRGB(0, 200, 255), Visible = false })
-local FlyFloat = Window:AddFloatButton({ Name = "FlyFloat", Text = "FLY", Flag = "pos_fly_btn", Position = UDim2.new(0.82, 0, 0.28, 0), Color = Color3.fromRGB(170, 90, 255), Visible = false })
+local AimFloat = Window:AddFloatButton({
+    Name = "AimFloat",
+    Text = "AIM",
+    Flag = "pos_aim_btn",
+    Position = UDim2.new(0.82, 0, 0.56, 0),
+    Color = Color3.fromRGB(0, 255, 140),
+    Visible = false,
+})
 
-local function safeSetRef(ref, v) if ref and ref.Set then pcall(function() ref:Set(v, true) end) end end
-local function getChar() return LocalPlayer.Character end
-local function getHum(c) c = c or getChar(); return c and c:FindFirstChildOfClass("Humanoid") end
-local function getRoot(c) c = c or getChar(); return c and (c:FindFirstChild("HumanoidRootPart") or c:FindFirstChild("Torso") or c:FindFirstChild("UpperTorso")) end
+local TPFloat = Window:AddFloatButton({
+    Name = "TPFloat",
+    Text = "TP",
+    Flag = "pos_tp_btn",
+    Position = UDim2.new(0.82, 0, 0.42, 0),
+    Color = Color3.fromRGB(0, 200, 255),
+    Visible = false,
+})
 
-local function getControlModule()
-    local ok, mod = pcall(function()
-        return require(LocalPlayer:WaitForChild("PlayerScripts"):WaitForChild("PlayerModule"):WaitForChild("ControlModule"))
-    end)
-    return ok and mod or nil
-end
-
-local function cleanupMovers()
-    if flyConn then flyConn:Disconnect(); flyConn = nil end
-    if bodyVelocity then bodyVelocity:Destroy(); bodyVelocity = nil end
-    if bodyGyro then bodyGyro:Destroy(); bodyGyro = nil end
-end
-
-local function disableNoclip()
-    if noclipConn then noclipConn:Disconnect(); noclipConn = nil end
-    local c = getChar()
-    if c then
-        for _, p in ipairs(c:GetDescendants()) do
-            if p:IsA("BasePart") and origCollisions[p] ~= nil then p.CanCollide = origCollisions[p] end
-        end
+local function safeSetRef(ref, value)
+    if ref and ref.Set then
+        pcall(function() ref:Set(value, true) end)
     end
-    table.clear(origCollisions)
-end
-
-local function enableNoclip()
-    disableNoclip()
-    if not noclipFly then return end
-    local c = getChar(); if not c then return end
-    for _, p in ipairs(c:GetDescendants()) do if p:IsA("BasePart") then origCollisions[p] = p.CanCollide end end
-    noclipConn = RunService.Stepped:Connect(function()
-        if not flyEnabled or not flying then return end
-        local ch = getChar(); if not ch then return end
-        for _, p in ipairs(ch:GetDescendants()) do if p:IsA("BasePart") and p.CanCollide then p.CanCollide = false end end
-    end)
-end
-
-local function startFly()
-    local c, root, hum = getChar(), getRoot(), getHum()
-    if not c or not root or not hum or not flyEnabled then return end
-    cleanupMovers()
-    flying = true; verticalOffset = 0
-    local cm = getControlModule()
-    local cam = workspace.CurrentCamera
-    lastLook = cam and cam.CFrame.LookVector or Vector3.new(0, 0, -1)
-
-    bodyVelocity = Instance.new("BodyVelocity"); bodyVelocity.MaxForce = Vector3.new(9e9, 9e9, 9e9); bodyVelocity.Velocity = Vector3.zero; bodyVelocity.Parent = root
-    bodyGyro = Instance.new("BodyGyro"); bodyGyro.MaxTorque = Vector3.new(9e9, 9e9, 9e9); bodyGyro.P = 1e4; bodyGyro.CFrame = root.CFrame; bodyGyro.Parent = root
-
-    if useV3Method then
-        nowe = true; tpwalking = true
-        local anim = c:FindFirstChild("Animate"); if anim then anim.Disabled = true end
-        hum.PlatformStand = true
-        for _ = 1, math.max(1, speeds) do
-            task.spawn(function()
-                while tpwalking and flyEnabled and useV3Method do
-                    RunService.Heartbeat:Wait()
-                    local ch, h = getChar(), getHum()
-                    if ch and h and h.Parent and h.MoveDirection.Magnitude > 0 then ch:TranslateBy(h.MoveDirection) end
-                end
-            end)
-        end
-        flyConn = RunService.Heartbeat:Connect(function()
-            if not flyEnabled or not flying or not nowe or not root.Parent then return end
-            local mv = cm and cm:GetMoveVector() or Vector3.zero
-            local vel = (mv.Magnitude > 0 and cam) and (cam.CFrame:VectorToWorldSpace(mv).Unit * (speeds * 16)) or Vector3.zero
-            bodyVelocity.Velocity = vel + Vector3.new(0, verticalOffset * 0.5, 0)
-            if cam then bodyGyro.CFrame = CFrame.lookAt(root.Position, root.Position + cam.CFrame.LookVector) end
-        end)
-    else
-        hum.PlatformStand = true
-        flyConn = RunService.Heartbeat:Connect(function()
-            if not flyEnabled or not flying or not root.Parent then return end
-            if not hum.PlatformStand then hum.PlatformStand = true end
-            local mv = cm and cm:GetMoveVector() or Vector3.zero
-            local vel = (mv.Magnitude > 0 and cam) and (cam.CFrame:VectorToWorldSpace(mv).Unit * flySpeed) or Vector3.zero
-            vel += Vector3.new(0, verticalOffset, 0)
-            bodyVelocity.Velocity = bodyVelocity.Velocity:Lerp(vel, 0.25)
-            if cam then
-                lastLook = lastLook:Lerp(cam.CFrame.LookVector, rotationSpeed)
-                bodyGyro.CFrame = CFrame.lookAt(root.Position, root.Position + lastLook)
-            end
-        end)
-    end
-    enableNoclip()
-end
-
-local function stopFly()
-    flying = false; nowe = false; tpwalking = false; verticalOffset = 0
-    cleanupMovers(); disableNoclip()
-    local c, root, hum = getChar(), getRoot(), getHum()
-    if root then root.AssemblyAngularVelocity = Vector3.zero; root.AssemblyLinearVelocity = Vector3.zero end
-    if hum then hum.PlatformStand = false; hum:ChangeState(Enum.HumanoidStateType.Running) end
-    if c then local anim = c:FindFirstChild("Animate"); if anim then anim.Disabled = false end end
-end
-
-local function setFlyState(v)
-    flyEnabled = v and true or false
-    if flyEnabled then startFly() else stopFly() end
-    FlyFloat:SetActive(flyEnabled)
-    safeSetRef(UIRefs.FlyToggle, flyEnabled)
 end
 
 local function getClosestToCursor()
-    local best, bestDist = nil, math.huge
-    local pos = UserInputService:GetMouseLocation()
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LocalPlayer and p.Character then
-            local hrp = p.Character:FindFirstChild("HumanoidRootPart")
-            local hum = p.Character:FindFirstChildOfClass("Humanoid")
+    local closestPlayer = nil
+    local shortestDistance = math.huge
+    local cursorPos = UserInputService:GetMouseLocation()
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character then
+            local hrp = player.Character:FindFirstChild("HumanoidRootPart")
+            local hum = player.Character:FindFirstChildOfClass("Humanoid")
             if hrp and hum and hum.Health > 0 then
-                local sp, onScreen = Camera:WorldToViewportPoint(hrp.Position)
+                local screenPos, onScreen = Camera:WorldToViewportPoint(hrp.Position)
                 if onScreen then
-                    local d = (Vector2.new(sp.X, sp.Y) - pos).Magnitude
-                    if d < bestDist then bestDist = d; best = p end
+                    local dist = (Vector2.new(screenPos.X, screenPos.Y) - cursorPos).Magnitude
+                    if dist < shortestDistance then
+                        shortestDistance = dist
+                        closestPlayer = player
+                    end
                 end
             end
         end
     end
-    return best
+    return closestPlayer
 end
 
-local function setCamlockState(v)
-    CamlockEnabled = v and true or false
-    lockedTarget = CamlockEnabled and getClosestToCursor() or nil
+local function setCamlockState(state)
+    CamlockEnabled = state and true or false
+    if CamlockEnabled then
+        lockedTarget = getClosestToCursor()
+    else
+        lockedTarget = nil
+    end
     AimFloat:SetActive(CamlockEnabled)
     safeSetRef(UIRefs.AimToggle, CamlockEnabled)
 end
 
-local function setTPWalkState(v)
-    TPWalkEnabled = v and true or false
+local function setTPWalkState(state)
+    TPWalkEnabled = state and true or false
     TPFloat:SetActive(TPWalkEnabled)
     safeSetRef(UIRefs.TPWalkToggle, TPWalkEnabled)
 end
 
-AimFloat.Button.MouseButton1Click:Connect(function() if not AimFloat:WasDragged() then setCamlockState(not CamlockEnabled) end end)
-TPFloat.Button.MouseButton1Click:Connect(function() if not TPFloat:WasDragged() then setTPWalkState(not TPWalkEnabled) end end)
-FlyFloat.Button.MouseButton1Click:Connect(function() if not FlyFloat:WasDragged() then setFlyState(not flyEnabled) end end)
+AimFloat.Button.MouseButton1Click:Connect(function()
+    if AimFloat:WasDragged() then return end
+    setCamlockState(not CamlockEnabled)
+end)
 
-UserInputService.InputBegan:Connect(function(input, gp)
-    if gp then return end
-    if input.KeyCode == CamlockKey then setCamlockState(not CamlockEnabled)
-    elseif input.KeyCode == TPWalkKey then setTPWalkState(not TPWalkEnabled)
-    elseif input.KeyCode == flyKey then setFlyState(not flyEnabled) end
+TPFloat.Button.MouseButton1Click:Connect(function()
+    if TPFloat:WasDragged() then return end
+    setTPWalkState(not TPWalkEnabled)
+end)
+
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    if input.KeyCode == CamlockKey then
+        setCamlockState(not CamlockEnabled)
+    elseif input.KeyCode == TPWalkKey then
+        setTPWalkState(not TPWalkEnabled)
+    end
 end)
 
 RunService.RenderStepped:Connect(function()
     if CamlockEnabled then
-        if not lockedTarget or not lockedTarget.Character then lockedTarget = getClosestToCursor() end
-        local ch = lockedTarget and lockedTarget.Character
-        local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
-        local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+        if not lockedTarget or not lockedTarget.Character then
+            lockedTarget = getClosestToCursor()
+        end
+        local char = lockedTarget and lockedTarget.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
         if hrp and hum and hum.Health > 0 then
             Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, hrp.Position)
         else
@@ -393,105 +388,202 @@ RunService.RenderStepped:Connect(function()
     end
 end)
 
+local function performBlinkStep(humanoid, hrp)
+    local moveDir = humanoid.MoveDirection
+    if moveDir.Magnitude < 0.1 then return end
+
+    local flatDir = Vector3.new(moveDir.X, 0, moveDir.Z)
+    if flatDir.Magnitude < 0.01 then return end
+    flatDir = flatDir.Unit
+
+    local origin = hrp.Position
+    local targetPos = origin + flatDir * TPWalkDistance
+
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = { LocalPlayer.Character }
+
+    local hit = workspace:Raycast(origin, flatDir * TPWalkDistance, params)
+    if hit then
+        targetPos = hit.Position - flatDir * 2.5
+    end
+
+    local char = LocalPlayer.Character
+    local newCF = CFrame.new(targetPos, targetPos + hrp.CFrame.LookVector)
+    hrp.AssemblyLinearVelocity = Vector3.new(0, hrp.AssemblyLinearVelocity.Y, 0)
+    if char and char.PrimaryPart then
+        char:PivotTo(newCF)
+    else
+        hrp.CFrame = newCF
+    end
+end
+
 RunService.Heartbeat:Connect(function()
     if not TPWalkEnabled then return end
     local now = os.clock()
     if now - lastTPWalkTime < TPWalkCooldown then return end
-    local c, hum, hrp = getChar(), getHum(), getRoot()
-    if not c or not hum or not hrp or hum.Health <= 0 or hum.MoveDirection.Magnitude < 0.1 then return end
-    local dir = Vector3.new(hum.MoveDirection.X, 0, hum.MoveDirection.Z)
-    if dir.Magnitude < 0.01 then return end
-    dir = dir.Unit
+
+    local char = LocalPlayer.Character
+    local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not humanoid or not hrp or humanoid.Health <= 0 then return end
+    if humanoid.MoveDirection.Magnitude < 0.1 then return end
+
     lastTPWalkTime = now
-    local params = RaycastParams.new(); params.FilterType = Enum.RaycastFilterType.Exclude; params.FilterDescendantsInstances = {c}
-    local hit = workspace:Raycast(hrp.Position, dir * TPWalkDistance, params)
-    local target = hit and (hit.Position - dir * 2.5) or (hrp.Position + dir * TPWalkDistance)
-    hrp.AssemblyLinearVelocity = Vector3.new(0, hrp.AssemblyLinearVelocity.Y, 0)
-    if c.PrimaryPart then c:PivotTo(CFrame.new(target, target + hrp.CFrame.LookVector)) else hrp.CFrame = CFrame.new(target, target + hrp.CFrame.LookVector) end
+    performBlinkStep(humanoid, hrp)
 end)
 
-LocalPlayer.CharacterAdded:Connect(function()
-    if flyEnabled then task.wait(0.8); startFly() end
-end)
+--// UI Main
+Tab_Main:AddSection("Hitbox Features")
+UIRefs.HitboxToggle = Tab_Main:AddToggle({
+    Title = "Включить Хитбокс",
+    Flag = "hitbox_enabled",
+    Default = false,
+    Callback = function(Value) IsHitboxActive = Value end
+})
+UIRefs.HitboxSlider = Tab_Main:AddSlider({
+    Title = "Размер Хитбокса (0 = Минимум)",
+    Flag = "hitbox_size",
+    Min = 0, Max = 300, Default = HitboxPartSize, Step = 1,
+    Callback = function(Value) HitboxPartSize = Value end
+})
 
---// Main
-Tab_Main:AddSection("Status")
-Tab_Main:AddLabel("Movement & Aim are in separate tabs")
+Tab_Main:AddSection("TP Walk (Телепортационный шаг)")
+UIRefs.TPWalkToggle = Tab_Main:AddToggle({
+    Title = "Включить TP Walk",
+    Flag = "tpwalk_enabled",
+    Default = false,
+    Callback = function(Value) setTPWalkState(Value) end
+})
+UIRefs.TPMobileToggle = Tab_Main:AddToggle({
+    Title = "Мобильная кнопка TP",
+    Flag = "tpwalk_mobile_btn",
+    Default = false,
+    Callback = function(Value) TPFloat:SetVisible(Value) end
+})
+Tab_Main:AddKeybind({
+    Title = "Бинд TP Walk",
+    Flag = "tpwalk_key",
+    Default = TPWalkKey,
+    Callback = function(key)
+        if typeof(key) == "EnumItem" then TPWalkKey = key end
+    end
+})
+UIRefs.TPDistanceSlider = Tab_Main:AddSlider({
+    Title = "Дистанция шага",
+    Flag = "tpwalk_dist",
+    Min = 2, Max = 20, Default = TPWalkDistance, Step = 1,
+    Callback = function(Value) TPWalkDistance = Value end
+})
+UIRefs.TPCooldownSlider = Tab_Main:AddSlider({
+    Title = "Задержка между шагами (сек)",
+    Flag = "tpwalk_cd",
+    Min = 0.05, Max = 0.6, Default = TPWalkCooldown, Step = 0.05,
+    Callback = function(Value) TPWalkCooldown = Value end
+})
 
---// Movement
-Tab_Movement:AddSection("Fly")
-UIRefs.FlyToggle = Tab_Movement:AddToggle({ Title = "Fly Enable", Flag = "fly_enabled", Default = false, Callback = function(v) setFlyState(v) end })
-UIRefs.FlyFloatToggle = Tab_Movement:AddToggle({ Title = "Fly Float Button", Flag = "fly_float_btn", Default = false, Callback = function(v) FlyFloat:SetVisible(v) end })
-Tab_Movement:AddKeybind({ Title = "Fly Keybind", Flag = "fly_key", Default = flyKey, Callback = function(kc) if typeof(kc) == "EnumItem" then flyKey = kc end end })
-Tab_Movement:AddDropdown({ Title = "Fly Method", Flag = "fly_method", Options = {"V3", "V4"}, Default = "V3", Callback = function(v) useV3Method = (v == "V3"); if flyEnabled then startFly() end end })
-UIRefs.NoclipToggle = Tab_Movement:AddToggle({ Title = "Fly Noclip", Flag = "fly_noclip", Default = true, Callback = function(v) noclipFly = v; if flyEnabled then if v then enableNoclip() else disableNoclip() end end end })
-UIRefs.SpeedV4 = Tab_Movement:AddSlider({ Title = "Fly Speed V4", Flag = "fly_speed_v4", Min = 10, Max = 500, Default = flySpeed, Step = 5, Callback = function(v) flySpeed = v end })
-UIRefs.SpeedV3 = Tab_Movement:AddSlider({ Title = "Fly Mult V3", Flag = "fly_speed_v3", Min = 1, Max = 20, Default = speeds, Step = 1, Callback = function(v) speeds = v; if flyEnabled and useV3Method then startFly() end end })
-Tab_Movement:AddButton({ Title = "Up Impulse", Callback = function() if flyEnabled and flying then local r = getRoot(); if r then r.CFrame += Vector3.new(0, 4, 0) end end })
-Tab_Movement:AddButton({ Title = "Down Impulse", Callback = function() if flyEnabled and flying then local r = getRoot(); if r then r.CFrame -= Vector3.new(0, 4, 0) end end })
+Tab_Main:AddSection("AIM")
+UIRefs.AimToggle = Tab_Main:AddToggle({
+    Title = "CAMLOCK",
+    Flag = "camlock_enabled",
+    Default = false,
+    Callback = function(Value) setCamlockState(Value) end
+})
+UIRefs.AimMobileToggle = Tab_Main:AddToggle({
+    Title = "Мобильная кнопка AIM",
+    Flag = "camlock_mobile_btn",
+    Default = false,
+    Callback = function(Value) AimFloat:SetVisible(Value) end
+})
+Tab_Main:AddKeybind({
+    Title = "Бинд Camlock",
+    Flag = "camlock_key",
+    Default = CamlockKey,
+    Callback = function(key)
+        if typeof(key) == "EnumItem" then CamlockKey = key end
+    end
+})
 
-Tab_Movement:AddSection("TP Walk")
-UIRefs.TPWalkToggle = Tab_Movement:AddToggle({ Title = "TP Walk", Flag = "tpwalk_enabled", Default = false, Callback = function(v) setTPWalkState(v) end })
-UIRefs.TPMobileToggle = Tab_Movement:AddToggle({ Title = "TP Float Button", Flag = "tpwalk_mobile_btn", Default = false, Callback = function(v) TPFloat:SetVisible(v) end })
-Tab_Movement:AddKeybind({ Title = "TP Walk Keybind", Flag = "tpwalk_key", Default = TPWalkKey, Callback = function(kc) if typeof(kc) == "EnumItem" then TPWalkKey = kc end end })
-UIRefs.TPDistanceSlider = Tab_Movement:AddSlider({ Title = "TP Distance", Flag = "tpwalk_dist", Min = 2, Max = 20, Default = TPWalkDistance, Step = 1, Callback = function(v) TPWalkDistance = v end })
-UIRefs.TPCooldownSlider = Tab_Movement:AddSlider({ Title = "TP Cooldown", Flag = "tpwalk_cd", Min = 0.05, Max = 0.6, Default = TPWalkCooldown, Step = 0.05, Callback = function(v) TPWalkCooldown = v end })
+--// UI Visual
+Tab_Visual:AddSection("ESP Global")
+UIRefs.ESPEnabled = Tab_Visual:AddToggle({ Title = "ESP Включить", Flag = "esp_enabled", Default = false, Callback = function(v) ESP.Enabled = v end })
 
---// Aim
-Tab_Aim:AddSection("Camlock")
-UIRefs.AimToggle = Tab_Aim:AddToggle({ Title = "Camlock", Flag = "camlock_enabled", Default = false, Callback = function(v) setCamlockState(v) end })
-UIRefs.AimMobileToggle = Tab_Aim:AddToggle({ Title = "Aim Float Button", Flag = "camlock_mobile_btn", Default = false, Callback = function(v) AimFloat:SetVisible(v) end })
-Tab_Aim:AddKeybind({ Title = "Camlock Keybind", Flag = "camlock_key", Default = CamlockKey, Callback = function(kc) if typeof(kc) == "EnumItem" then CamlockKey = kc end end })
+Tab_Visual:AddSection("Визуальные элементы")
+UIRefs.ESPOutline = Tab_Visual:AddToggle({ Title = "ESP Обводка (Wallhack)", Flag = "esp_outline", Default = false, Callback = function(v) ESP.ShowOutline = v end })
+UIRefs.ESPBoxes = Tab_Visual:AddToggle({ Title = "Показывать Боксы (Box)", Flag = "esp_boxes", Default = true, Callback = function(v) ESP.ShowBoxes = v end })
+UIRefs.ESPTracers = Tab_Visual:AddToggle({ Title = "Показывать Трассеры", Flag = "esp_tracers", Default = true, Callback = function(v) ESP.ShowTracers = v end })
+UIRefs.ESPHealth = Tab_Visual:AddToggle({ Title = "Показывать Полосу Здоровья", Flag = "esp_health", Default = true, Callback = function(v) ESP.ShowHealth = v end })
 
-Tab_Aim:AddSection("Hitbox")
-UIRefs.HitboxToggle = Tab_Aim:AddToggle({ Title = "Hitbox", Flag = "hitbox_enabled", Default = false, Callback = function(v) IsHitboxActive = v end })
-UIRefs.HitboxSlider = Tab_Aim:AddSlider({ Title = "Hitbox Size", Flag = "hitbox_size", Min = 0, Max = 300, Default = HitboxPartSize, Step = 1, Callback = function(v) HitboxPartSize = v end })
+Tab_Visual:AddSection("Отображение Информации (Текст)")
+UIRefs.ESPNames = Tab_Visual:AddToggle({ Title = "Имена Игроков", Flag = "esp_names", Default = true, Callback = function(v) ESP.ShowNames = v end })
+UIRefs.ESPDistance = Tab_Visual:AddToggle({ Title = "Дистанция", Flag = "esp_distance", Default = true, Callback = function(v) ESP.ShowDistance = v end })
+UIRefs.ESPHealthPercent = Tab_Visual:AddToggle({ Title = "Здоровье в %", Flag = "esp_hp_pct", Default = true, Callback = function(v) ESP.ShowHealthPercent = v end })
+UIRefs.ESPState = Tab_Visual:AddToggle({ Title = "Состояние (Alive/Dead)", Flag = "esp_state", Default = true, Callback = function(v) ESP.ShowPlayerState = v end })
 
---// Visual
-Tab_Visual:AddSection("ESP")
-UIRefs.ESPEnabled = Tab_Visual:AddToggle({ Title = "ESP Enable", Flag = "esp_enabled", Default = false, Callback = function(v) ESP.Enabled = v end })
-UIRefs.ESPOutline = Tab_Visual:AddToggle({ Title = "Outline", Flag = "esp_outline", Default = false, Callback = function(v) ESP.ShowOutline = v end })
-UIRefs.ESPBoxes = Tab_Visual:AddToggle({ Title = "Boxes", Flag = "esp_boxes", Default = true, Callback = function(v) ESP.ShowBoxes = v end })
-UIRefs.ESPTracers = Tab_Visual:AddToggle({ Title = "Tracers", Flag = "esp_tracers", Default = true, Callback = function(v) ESP.ShowTracers = v end })
-UIRefs.ESPHealth = Tab_Visual:AddToggle({ Title = "Health", Flag = "esp_health", Default = true, Callback = function(v) ESP.ShowHealth = v end })
-UIRefs.ESPNames = Tab_Visual:AddToggle({ Title = "Names", Flag = "esp_names", Default = true, Callback = function(v) ESP.ShowNames = v end })
-UIRefs.ESPDistance = Tab_Visual:AddToggle({ Title = "Distance", Flag = "esp_distance", Default = true, Callback = function(v) ESP.ShowDistance = v end })
-UIRefs.ESPHealthPercent = Tab_Visual:AddToggle({ Title = "HP %", Flag = "esp_hp_pct", Default = true, Callback = function(v) ESP.ShowHealthPercent = v end })
-UIRefs.ESPState = Tab_Visual:AddToggle({ Title = "State", Flag = "esp_state", Default = true, Callback = function(v) ESP.ShowPlayerState = v end })
-UIRefs.ESPTeamColor = Tab_Visual:AddToggle({ Title = "Team Color", Flag = "esp_team_color", Default = true, Callback = function(v) ESP.UseTeamColor = v end })
+Tab_Visual:AddSection("Настройки Обводки")
+UIRefs.ESPTeamColor = Tab_Visual:AddToggle({ Title = "Цвет Обводки по Команде", Flag = "esp_team_color", Default = ESP.UseTeamColor, Callback = function(v) ESP.UseTeamColor = v end })
 
---// Sync after config
+--// Синхронизация логики после загрузки конфига
 local function SyncAllFromUI()
-    if UIRefs.HitboxSlider then HitboxPartSize = UIRefs.HitboxSlider:Get() end
-    if UIRefs.HitboxToggle then IsHitboxActive = UIRefs.HitboxToggle:Get() end
-    if UIRefs.NoclipToggle then noclipFly = UIRefs.NoclipToggle:Get() end
-    if UIRefs.SpeedV4 then flySpeed = UIRefs.SpeedV4:Get() end
-    if UIRefs.SpeedV3 then speeds = UIRefs.SpeedV3:Get() end
-    if UIRefs.FlyFloatToggle then FlyFloat:SetVisible(UIRefs.FlyFloatToggle:Get()) end
-    if UIRefs.FlyToggle then setFlyState(UIRefs.FlyToggle:Get()) end
-    if UIRefs.TPDistanceSlider then TPWalkDistance = UIRefs.TPDistanceSlider:Get() end
-    if UIRefs.TPCooldownSlider then TPWalkCooldown = UIRefs.TPCooldownSlider:Get() end
-    if UIRefs.TPMobileToggle then TPFloat:SetVisible(UIRefs.TPMobileToggle:Get()) end
-    if UIRefs.TPWalkToggle then setTPWalkState(UIRefs.TPWalkToggle:Get()) end
-    if UIRefs.AimMobileToggle then AimFloat:SetVisible(UIRefs.AimMobileToggle:Get()) end
-    if UIRefs.AimToggle then setCamlockState(UIRefs.AimToggle:Get()) end
-    for k, ref in pairs({
-        Enabled = UIRefs.ESPEnabled, ShowOutline = UIRefs.ESPOutline, ShowBoxes = UIRefs.ESPBoxes,
-        ShowTracers = UIRefs.ESPTracers, ShowHealth = UIRefs.ESPHealth, ShowNames = UIRefs.ESPNames,
-        ShowDistance = UIRefs.ESPDistance, ShowHealthPercent = UIRefs.ESPHealthPercent,
-        ShowPlayerState = UIRefs.ESPState, UseTeamColor = UIRefs.ESPTeamColor,
-    }) do if ref then ESP[k] = ref:Get() end end
-end
+    if UIRefs.HitboxSlider and UIRefs.HitboxSlider.Get then
+        HitboxPartSize = UIRefs.HitboxSlider:Get()
+    end
+    if UIRefs.HitboxToggle and UIRefs.HitboxToggle.Get then
+        IsHitboxActive = UIRefs.HitboxToggle:Get()
+    end
 
-local _origLoad = Window.LoadConfig
-if _origLoad then
-    Window.LoadConfig = function(win, name)
-        local res = table.pack(_origLoad(win, name))
-        if res[1] then task.defer(SyncAllFromUI) end
-        return table.unpack(res, 1, res.n)
+    if UIRefs.TPDistanceSlider and UIRefs.TPDistanceSlider.Get then
+        TPWalkDistance = UIRefs.TPDistanceSlider:Get()
+    end
+    if UIRefs.TPCooldownSlider and UIRefs.TPCooldownSlider.Get then
+        TPWalkCooldown = UIRefs.TPCooldownSlider:Get()
+    end
+    if UIRefs.TPMobileToggle and UIRefs.TPMobileToggle.Get then
+        TPFloat:SetVisible(UIRefs.TPMobileToggle:Get())
+    end
+    if UIRefs.TPWalkToggle and UIRefs.TPWalkToggle.Get then
+        setTPWalkState(UIRefs.TPWalkToggle:Get())
+    end
+
+    if UIRefs.AimMobileToggle and UIRefs.AimMobileToggle.Get then
+        AimFloat:SetVisible(UIRefs.AimMobileToggle:Get())
+    end
+    if UIRefs.AimToggle and UIRefs.AimToggle.Get then
+        setCamlockState(UIRefs.AimToggle:Get())
+    end
+
+    local map = {
+        {UIRefs.ESPEnabled, "Enabled"},
+        {UIRefs.ESPOutline, "ShowOutline"},
+        {UIRefs.ESPBoxes, "ShowBoxes"},
+        {UIRefs.ESPTracers, "ShowTracers"},
+        {UIRefs.ESPHealth, "ShowHealth"},
+        {UIRefs.ESPNames, "ShowNames"},
+        {UIRefs.ESPDistance, "ShowDistance"},
+        {UIRefs.ESPHealthPercent, "ShowHealthPercent"},
+        {UIRefs.ESPState, "ShowPlayerState"},
+        {UIRefs.ESPTeamColor, "UseTeamColor"},
+    }
+    for _, item in ipairs(map) do
+        local ref, key = item[1], item[2]
+        if ref and ref.Get then
+            ESP[key] = ref:Get()
+        end
     end
 end
 
+local _origLoadConfig = Window.LoadConfig
+if _origLoadConfig then
+    Window.LoadConfig = function(win, name)
+        local results = table.pack(_origLoadConfig(win, name))
+        if results[1] then
+            task.defer(SyncAllFromUI)
+        end
+        return table.unpack(results, 1, results.n)
+    end
+end
+
+--// Настройки, конфиги и автозагрузка
 Window:AddSettingsTab()
 Window:AddConfigTab()
 Window:LoadAutoload()
