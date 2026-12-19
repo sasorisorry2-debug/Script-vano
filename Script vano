@@ -526,7 +526,7 @@ RunService.Heartbeat:Connect(function()
 end)
 
 --==================================================
--- MOVEMENT: FLY V4
+-- MOVEMENT: CAMERA-DIRECTION FLY (V3/V4)
 --==================================================
 local Fly = {
     Enabled = false,
@@ -543,45 +543,71 @@ local Fly = {
     OriginalCollisions = {},
 }
 
--- Mobile vertical flight controls (hold to rise / descend).
+-- Compact vertical controls are positioned beside the floating FLY button.
 local FlyControlsGui = Instance.new("ScreenGui")
 FlyControlsGui.Name = "RSHomeFlyControls"
 FlyControlsGui.ResetOnSpawn = false
 FlyControlsGui.IgnoreGuiInset = true
+FlyControlsGui.DisplayOrder = 100
 FlyControlsGui.Enabled = false
 FlyControlsGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
 
-local function makeFlyHoldButton(name, text, position, stateName)
-    local button = Instance.new("TextButton")
+local FlyUpButton = Instance.new("TextButton")
+local FlyDownButton = Instance.new("TextButton")
+
+local function styleFlyButton(button, name, caption)
     button.Name = name
+    button.Size = UDim2.fromOffset(42, 42)
     button.AnchorPoint = Vector2.new(0.5, 0.5)
-    button.Size = UDim2.fromOffset(64, 64)
-    button.Position = position
     button.BackgroundColor3 = Color3.fromRGB(35, 45, 60)
     button.BackgroundTransparency = 0.12
-    button.Text = text
+    button.BorderSizePixel = 0
+    button.Text = caption
     button.TextColor3 = Color3.new(1, 1, 1)
-    button.TextSize = 28
+    button.TextSize = 22
     button.Font = Enum.Font.GothamBold
     button.AutoButtonColor = true
     button.Active = true
+    button.Visible = false
     button.Parent = FlyControlsGui
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(1, 0)
+    corner.Parent = button
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = Color3.fromRGB(150, 170, 205)
+    stroke.Transparency = 0.35
+    stroke.Thickness = 1
+    stroke.Parent = button
+end
 
+styleFlyButton(FlyUpButton, "FlyUp", "▲")
+styleFlyButton(FlyDownButton, "FlyDown", "▼")
+
+local heldFlyInputs = {}
+local function bindFlyHoldButton(button, stateName)
     button.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+        local inputType = input.UserInputType
+        if inputType == Enum.UserInputType.Touch or inputType == Enum.UserInputType.MouseButton1 then
+            heldFlyInputs[input] = stateName
             Fly[stateName] = true
         end
     end)
-    button.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-            Fly[stateName] = false
-        end
-    end)
-    return button
 end
 
-makeFlyHoldButton("FlyUp", "▲", UDim2.new(1, -54, 1, -190), "Up")
-makeFlyHoldButton("FlyDown", "▼", UDim2.new(1, -54, 1, -112), "Down")
+bindFlyHoldButton(FlyUpButton, "Up")
+bindFlyHoldButton(FlyDownButton, "Down")
+
+UserInputService.InputEnded:Connect(function(input)
+    local stateName = heldFlyInputs[input]
+    if stateName then
+        heldFlyInputs[input] = nil
+        local stillHeld = false
+        for _, heldState in pairs(heldFlyInputs) do
+            if heldState == stateName then stillHeld = true break end
+        end
+        Fly[stateName] = stillHeld
+    end
+end)
 
 local function FlyGetCharacter()
     local character = LocalPlayer.Character
@@ -608,9 +634,7 @@ local function FlySetNoclip(state)
         end
     else
         for part, originalValue in pairs(Fly.OriginalCollisions) do
-            if part and part.Parent then
-                part.CanCollide = originalValue
-            end
+            if part and part.Parent then part.CanCollide = originalValue end
         end
         table.clear(Fly.OriginalCollisions)
     end
@@ -623,9 +647,11 @@ local function FlyStop()
     if Fly.InputEnded then Fly.InputEnded:Disconnect(); Fly.InputEnded = nil end
     if Fly.BodyVelocity then Fly.BodyVelocity:Destroy(); Fly.BodyVelocity = nil end
     if Fly.BodyGyro then Fly.BodyGyro:Destroy(); Fly.BodyGyro = nil end
-    Fly.Up = false
-    Fly.Down = false
+    Fly.Up, Fly.Down = false, false
+    table.clear(heldFlyInputs)
     FlyControlsGui.Enabled = false
+    FlyUpButton.Visible = false
+    FlyDownButton.Visible = false
     if Fly.Noclip then FlySetNoclip(false) end
     safeSetRef(UIRefs.FlyToggle, false)
 end
@@ -637,14 +663,19 @@ local function FlyStart()
 
     Fly.Enabled = true
     FlyControlsGui.Enabled = true
+    FlyUpButton.Visible = true
+    FlyDownButton.Visible = true
+
     Fly.BodyVelocity = Instance.new("BodyVelocity")
     Fly.BodyVelocity.MaxForce = Vector3.new(1e9, 1e9, 1e9)
+    Fly.BodyVelocity.P = 1250
     Fly.BodyVelocity.Velocity = Vector3.zero
     Fly.BodyVelocity.Parent = root
 
     Fly.BodyGyro = Instance.new("BodyGyro")
     Fly.BodyGyro.MaxTorque = Vector3.new(1e9, 1e9, 1e9)
     Fly.BodyGyro.P = 10000
+    Fly.BodyGyro.D = 500
     Fly.BodyGyro.CFrame = root.CFrame
     Fly.BodyGyro.Parent = root
 
@@ -673,24 +704,35 @@ local function FlyStart()
             FlyStop()
             return
         end
+
         local camera = workspace.CurrentCamera
         if not camera then return end
 
+        -- MoveDirection is the player's joystick/WASD intent. Convert it to
+        -- camera-local input, then rebuild it using the camera's full 3D axes.
         local moveDirection = currentHumanoid.MoveDirection
-        local horizontal = Vector3.new(moveDirection.X, 0, moveDirection.Z)
+        local cameraLocal = camera.CFrame:VectorToObjectSpace(moveDirection)
+        local cameraMove = (camera.CFrame.LookVector * -cameraLocal.Z)
+            + (camera.CFrame.RightVector * cameraLocal.X)
+
+        if cameraMove.Magnitude > 1 then
+            cameraMove = cameraMove.Unit
+        end
+
         local vertical = (Fly.Up and 1 or 0) - (Fly.Down and 1 or 0)
-        local velocity = horizontal * Fly.Speed + Vector3.new(0, vertical * Fly.VerticalSpeed, 0)
+        local velocity = cameraMove * Fly.Speed
+            + Vector3.new(0, vertical * Fly.VerticalSpeed, 0)
+
         Fly.BodyVelocity.Velocity = velocity
-        Fly.BodyGyro.CFrame = CFrame.lookAt(currentRoot.Position, currentRoot.Position + camera.CFrame.LookVector)
+        Fly.BodyGyro.CFrame = CFrame.lookAt(
+            currentRoot.Position,
+            currentRoot.Position + camera.CFrame.LookVector
+        )
     end)
 end
 
 local function FlySetState(state)
-    if state then
-        FlyStart()
-    else
-        FlyStop()
-    end
+    if state then FlyStart() else FlyStop() end
     safeSetRef(UIRefs.FlyToggle, Fly.Enabled)
 end
 
@@ -708,8 +750,21 @@ FlyFloat.Button.MouseButton1Click:Connect(function()
     FlySetState(not Fly.Enabled)
 end)
 
+-- Keep the vertical controls attached to the draggable FLY button.
+local FlyControlsPositionConnection
+FlyControlsPositionConnection = RunService.RenderStepped:Connect(function()
+    if not FlyFloat or not FlyFloat.Button or not FlyFloat.Button.Parent then return end
+    local button = FlyFloat.Button
+    local pos, size = button.AbsolutePosition, button.AbsoluteSize
+    local centerX, centerY = pos.X + size.X / 2, pos.Y + size.Y / 2
+    FlyUpButton.Position = UDim2.fromOffset(centerX, centerY - 48)
+    FlyDownButton.Position = UDim2.fromOffset(centerX, centerY + 48)
+end)
+
 LocalPlayer.CharacterAdded:Connect(function()
     if Fly.Enabled then FlyStop() end
+    FlyControlsGui.Enabled = false
+    Fly.Up, Fly.Down = false, false
     table.clear(Fly.OriginalCollisions)
 end)
 
