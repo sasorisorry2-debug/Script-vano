@@ -523,7 +523,68 @@ UIRefs.ESPState = Tab_Visual:AddToggle({ Title = "Состояние (Alive/Dead
 Tab_Visual:AddSection("Настройки Обводки")
 UIRefs.ESPTeamColor = Tab_Visual:AddToggle({ Title = "Цвет Обводки по Команде", Flag = "esp_team_color", Default = ESP.UseTeamColor, Callback = function(v) ESP.UseTeamColor = v end })
 
+--// Синхронизация логики после загрузки конфига
+local function SyncAllFromUI()
+    if UIRefs.HitboxSlider and UIRefs.HitboxSlider.Get then
+        HitboxPartSize = UIRefs.HitboxSlider:Get()
+    end
+    if UIRefs.HitboxToggle and UIRefs.HitboxToggle.Get then
+        IsHitboxActive = UIRefs.HitboxToggle:Get()
+    end
+
+    if UIRefs.TPDistanceSlider and UIRefs.TPDistanceSlider.Get then
+        TPWalkDistance = UIRefs.TPDistanceSlider:Get()
+    end
+    if UIRefs.TPCooldownSlider and UIRefs.TPCooldownSlider.Get then
+        TPWalkCooldown = UIRefs.TPCooldownSlider:Get()
+    end
+    if UIRefs.TPMobileToggle and UIRefs.TPMobileToggle.Get then
+        TPFloat:SetVisible(UIRefs.TPMobileToggle:Get())
+    end
+    if UIRefs.TPWalkToggle and UIRefs.TPWalkToggle.Get then
+        setTPWalkState(UIRefs.TPWalkToggle:Get())
+    end
+
+    if UIRefs.AimMobileToggle and UIRefs.AimMobileToggle.Get then
+        AimFloat:SetVisible(UIRefs.AimMobileToggle:Get())
+    end
+    if UIRefs.AimToggle and UIRefs.AimToggle.Get then
+        setCamlockState(UIRefs.AimToggle:Get())
+    end
+
+    local map = {
+        {UIRefs.ESPEnabled, "Enabled"},
+        {UIRefs.ESPOutline, "ShowOutline"},
+        {UIRefs.ESPBoxes, "ShowBoxes"},
+        {UIRefs.ESPTracers, "ShowTracers"},
+        {UIRefs.ESPHealth, "ShowHealth"},
+        {UIRefs.ESPNames, "ShowNames"},
+        {UIRefs.ESPDistance, "ShowDistance"},
+        {UIRefs.ESPHealthPercent, "ShowHealthPercent"},
+        {UIRefs.ESPState, "ShowPlayerState"},
+        {UIRefs.ESPTeamColor, "UseTeamColor"},
+    }
+    for _, item in ipairs(map) do
+        local ref, key = item[1], item[2]
+        if ref and ref.Get then
+            ESP[key] = ref:Get()
+        end
+    end
+end
+
+local _origLoadConfig = Window.LoadConfig
+if _origLoadConfig then
+    Window.LoadConfig = function(win, name)
+        local results = table.pack(_origLoadConfig(win, name))
+        if results[1] then
+            task.defer(SyncAllFromUI)
+        end
+        return table.unpack(results, 1, results.n)
+    end
+end
+
 --// Настройки, конфиги и автозагрузка
 Window:AddSettingsTab()
 Window:AddConfigTab()
 Window:LoadAutoload()
+task.defer(SyncAllFromUI)
