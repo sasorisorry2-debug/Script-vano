@@ -53,6 +53,7 @@ local Presets = {
 
 local tweenCache = setmetatable({}, {__mode = "k"})
 local function tween(obj, props, t, style, dir)
+    if not obj or not obj.Parent then return nil end
     local keys = {}
     for k in pairs(props) do keys[#keys + 1] = k end
     table.sort(keys)
@@ -60,8 +61,11 @@ local function tween(obj, props, t, style, dir)
     local cache = tweenCache[obj]
     if not cache then cache = {}; tweenCache[obj] = cache end
     local old = cache[key]
-    if old then old:Cancel() end
-    local tw = TweenService:Create(obj, TweenInfo.new(t or 0.18, style or Enum.EasingStyle.Quad, dir or Enum.EasingDirection.Out), props)
+    if old then pcall(function() old:Cancel() end) end
+    local ok, tw = pcall(function()
+        return TweenService:Create(obj, TweenInfo.new(t or 0.18, style or Enum.EasingStyle.Quad, dir or Enum.EasingDirection.Out), props)
+    end)
+    if not ok or not tw then return nil end
     cache[key] = tw
     tw:Play()
     return tw
@@ -73,8 +77,8 @@ local function make(class, props, children)
     local parent = props.Parent
     props.Parent = nil
     for k, v in pairs(props) do
-        obj[k] = v
-        if typeof(v) == "Color3" then
+        local ok = pcall(function() obj[k] = v end)
+        if ok and typeof(v) == "Color3" then
             local key = (v == Theme.Accent and "Accent") or (v == Theme.Accent2 and "Accent2") or nil
             if key then
                 local r = themeReg[obj]
@@ -83,8 +87,10 @@ local function make(class, props, children)
             end
         end
     end
-    for _, c in ipairs(children or {}) do c.Parent = obj end
-    obj.Parent = parent
+    for _, c in ipairs(children or {}) do
+        if c then c.Parent = obj end
+    end
+    if parent then obj.Parent = parent end
     return obj
 end
 
@@ -108,8 +114,21 @@ local function isPress(input)
     return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
 end
 local function getParent()
-    local ok, gui = pcall(function() return gethui and gethui() or CoreGui end)
-    if ok and gui then return gui end
+    local ok, gui = pcall(function()
+        if type(gethui) == "function" then
+            local h = gethui()
+            if h then return h end
+        end
+        return CoreGui
+    end)
+    if ok and gui then
+        local testOk = pcall(function()
+            local f = Instance.new("Folder")
+            f.Parent = gui
+            f:Destroy()
+        end)
+        if testOk then return gui end
+    end
     return LocalPlayer:WaitForChild("PlayerGui")
 end
 
@@ -276,7 +295,7 @@ function Library:CreateWindow(cfg)
                 if lowTime >= 4 then
                     lowTime = 0
                     Q.level -= 1
-                    applyQuality()
+                    if applyQuality then applyQuality() end
                     self:Notify("Авто-режим: эффекты упрощены")
                 end
             end
@@ -295,14 +314,15 @@ function Library:CreateWindow(cfg)
 
     local parent = getParent()
     local old = parent:FindFirstChild("CustomUI")
-    if old then old:Destroy() end
+    if old then pcall(function() old:Destroy() end) end
 
     local gui = make("ScreenGui", {Name = "CustomUI", ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, Parent = parent})
     self.Gui = gui
 
-    local viewport = workspace.CurrentCamera.ViewportSize
-    local w = math.min(560, viewport.X - 40)
-    local h = math.min(400, viewport.Y - 40)
+    local cam = workspace.CurrentCamera
+    local viewport = cam and cam.ViewportSize or Vector2.new(1280, 720)
+    local w = math.clamp(math.min(560, viewport.X - 40), 280, 560)
+    local h = math.clamp(math.min(400, viewport.Y - 40), 240, 400)
 
     root = make("Frame", {
         Name = "Root", Size = UDim2.fromOffset(w, h), AnchorPoint = Vector2.new(0.5, 0.5),
@@ -434,7 +454,7 @@ function Library:CreateWindow(cfg)
     neon(hideBtn)
 
     local fullTitle = cfg.Title or "Menu"
-    local shownTitle, typedDone, lastTitle = "", false, ""
+    local shownTitle, lastTitle = "", ""
     onFrame(function(_, t)
         led.BackgroundTransparency = 0.5 - 0.25 * math.sin(t * 4)
         titleGrad.Offset = Vector2.new(((t * 0.45) % 2) - 1, 0)
@@ -592,19 +612,24 @@ function Library:CreateWindow(cfg)
     function self:Destroy()
         for _, c in ipairs(self._conns) do pcall(function() c:Disconnect() end) end
         pcall(function() if blur then blur:Destroy() end end)
-        gui:Destroy()
+        pcall(function() gui:Destroy() end)
     end
 
     applyQuality()
     self:Toggle(true)
     task.spawn(function()
-        local n = utf8.len(fullTitle) or #fullTitle
-        for i = 1, n do
-            local cut = (utf8.offset(fullTitle, i + 1) or (#fullTitle + 1)) - 1
+        local ok, n = pcall(utf8.len, fullTitle)
+        local len = (ok and n) or #fullTitle
+        for i = 1, len do
+            local cut = i
+            if ok then
+                local off = pcall(function() cut = (utf8.offset(fullTitle, i + 1) or (#fullTitle + 1)) - 1 end)
+                if not off then cut = i end
+            end
             shownTitle = fullTitle:sub(1, cut)
             task.wait(0.03)
         end
-        shownTitle = fullTitle; typedDone = true
+        shownTitle = fullTitle
     end)
 
     return self
@@ -651,7 +676,9 @@ function Library:AddFloatButton(opts)
         return {p.X.Scale, p.X.Offset, p.Y.Scale, p.Y.Offset}
     end
     function obj:Set(pos)
-        if type(pos) == "table" and #pos == 4 then
+        if typeof(pos) == "UDim2" then
+            btn.Position = pos
+        elseif type(pos) == "table" and #pos == 4 then
             btn.Position = UDim2.new(pos[1], pos[2], pos[3], pos[4])
         end
     end
@@ -919,7 +946,6 @@ function Library:_apply(data)
         if obj and okGet and type(cur) == type(value) then
             local okSet = pcall(obj.Set, obj, value, true)
             if okSet then
-                if obj.Callback then fire(obj.Callback, value) end
                 applied += 1
             else skipped += 1 end
         else skipped += 1 end
