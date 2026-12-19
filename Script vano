@@ -29,6 +29,48 @@ local function safeSetRef(ref, value)
     end
 end
 
+-- Safe float-button factory: keeps the rest of the menu loading if the
+-- library does not implement AddFloatButton or its call fails.
+local function createFloatButton(config)
+    local ok, result = pcall(function()
+        assert(type(Window.AddFloatButton) == "function", "AddFloatButton is unavailable")
+        return Window:AddFloatButton(config)
+    end)
+    if ok and type(result) == "table" and result.Button then
+        return result
+    end
+
+    local playerGui = LocalPlayer:WaitForChild("PlayerGui")
+    local gui = Instance.new("ScreenGui")
+    gui.Name = (config.Name or "RSFloat") .. "Fallback"
+    gui.ResetOnSpawn = false
+    gui.IgnoreGuiInset = true
+    gui.Parent = playerGui
+
+    local button = Instance.new("TextButton")
+    button.Name = "Button"
+    button.Size = UDim2.fromOffset(58, 42)
+    button.Position = config.Position or UDim2.new(0.82, 0, 0.3, 0)
+    button.BackgroundColor3 = config.Color or Color3.fromRGB(40, 40, 40)
+    button.TextColor3 = Color3.new(1, 1, 1)
+    button.Text = config.Text or "RS"
+    button.TextSize = 14
+    button.Active = true
+    button.Draggable = true
+    button.Visible = config.Visible == true
+    button.Parent = gui
+
+    local active = false
+    local fallback = {Button = button}
+    function fallback:SetActive(value)
+        active = value and true or false
+        button.BackgroundColor3 = active and Color3.fromRGB(0, 170, 90) or (config.Color or Color3.fromRGB(40, 40, 40))
+    end
+    function fallback:SetVisible(value) button.Visible = value and true or false end
+    function fallback:WasDragged() return false end
+    return fallback
+end
+
 --==================================================
 -- MAIN: HITBOX
 --==================================================
@@ -326,7 +368,7 @@ local CamlockEnabled = false
 local CamlockKey = Enum.KeyCode.R
 local lockedTarget = nil
 
-local AimFloat = Window:AddFloatButton({
+local AimFloat = createFloatButton({
     Name = "AimFloat",
     Text = "AIM",
     Flag = "pos_aim_btn",
@@ -345,7 +387,8 @@ local function getClosestToCursor()
             local hrp = player.Character:FindFirstChild("HumanoidRootPart")
             local hum = player.Character:FindFirstChildOfClass("Humanoid")
             if hrp and hum and hum.Health > 0 then
-                local screenPos, onScreen = Camera:WorldToViewportPoint(hrp.Position)
+                local camera = workspace.CurrentCamera or Camera
+                local screenPos, onScreen = camera:WorldToViewportPoint(hrp.Position)
                 if onScreen then
                     local distance = (Vector2.new(screenPos.X, screenPos.Y) - cursorPos).Magnitude
                     if distance < shortestDistance then
@@ -362,7 +405,7 @@ end
 local function setCamlockState(state)
     CamlockEnabled = state and true or false
     lockedTarget = CamlockEnabled and getClosestToCursor() or nil
-    AimFloat:SetActive(CamlockEnabled)
+    if AimFloat.SetActive then AimFloat:SetActive(CamlockEnabled) end
     safeSetRef(UIRefs.AimToggle, CamlockEnabled)
 end
 
@@ -380,7 +423,11 @@ RunService.RenderStepped:Connect(function()
     local hrp = character and character:FindFirstChild("HumanoidRootPart")
     local humanoid = character and character:FindFirstChildOfClass("Humanoid")
     if hrp and humanoid and humanoid.Health > 0 then
-        Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, hrp.Position)
+        local camera = workspace.CurrentCamera or Camera
+        if camera then
+            Camera = camera
+            Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, hrp.Position)
+        end
     else
         lockedTarget = getClosestToCursor()
     end
@@ -395,7 +442,7 @@ local TPWalkDistance = 6
 local TPWalkCooldown = 0.14
 local lastTPWalkTime = 0
 
-local TPFloat = Window:AddFloatButton({
+local TPFloat = createFloatButton({
     Name = "TPFloat",
     Text = "TP",
     Flag = "pos_tp_btn",
@@ -406,7 +453,7 @@ local TPFloat = Window:AddFloatButton({
 
 local function setTPWalkState(state)
     TPWalkEnabled = state and true or false
-    TPFloat:SetActive(TPWalkEnabled)
+    if TPFloat.SetActive then TPFloat:SetActive(TPWalkEnabled) end
     safeSetRef(UIRefs.TPWalkToggle, TPWalkEnabled)
 end
 
@@ -582,7 +629,7 @@ local function FlySetState(state)
     safeSetRef(UIRefs.FlyToggle, Fly.Enabled)
 end
 
-local FlyFloat = Window:AddFloatButton({
+local FlyFloat = createFloatButton({
     Name = "FlyFloat",
     Text = "FLY",
     Flag = "pos_fly_btn",
@@ -889,7 +936,7 @@ if _origLoadConfig then
 end
 
 --// Settings, configs and autoload
-Window:AddSettingsTab()
-Window:AddConfigTab()
-Window:LoadAutoload()
+pcall(function() if type(Window.AddSettingsTab) == "function" then Window:AddSettingsTab() end end)
+pcall(function() if type(Window.AddConfigTab) == "function" then Window:AddConfigTab() end end)
+pcall(function() if type(Window.LoadAutoload) == "function" then Window:LoadAutoload() end end)
 task.defer(SyncAllFromUI)
