@@ -59,15 +59,6 @@ local Presets = {
 }
 
 -- цветовые схемы, переключаются на лету
-local Palettes = {
-    {"Neon Green", Color3.fromRGB(0, 255, 140), Color3.fromRGB(0, 200, 255)},
-    {"Cyber",      Color3.fromRGB(0, 240, 255), Color3.fromRGB(255, 0, 200)},
-    {"Royal",      Color3.fromRGB(90, 140, 255), Color3.fromRGB(170, 90, 255)},
-    {"Blood",      Color3.fromRGB(255, 50, 80), Color3.fromRGB(255, 150, 0)},
-    {"Gold",       Color3.fromRGB(255, 200, 60), Color3.fromRGB(255, 110, 40)},
-    {"Ice",        Color3.fromRGB(150, 230, 255), Color3.fromRGB(255, 255, 255)},
-    {"Toxic",      Color3.fromRGB(180, 255, 0), Color3.fromRGB(0, 255, 120)},
-}
 
 -- уровни качества эффектов
 local LEVELS = {
@@ -132,6 +123,16 @@ local function applyTheme(a, b, dur)
             end
         end
     end
+end
+
+-- Колбэки вызываются в отдельном потоке и через pcall: ошибка в твоём коде не ломает меню
+local function fire(cb, ...)
+    if not cb then return end
+    local args = table.pack(...)
+    task.spawn(function()
+        local ok, err = pcall(cb, table.unpack(args, 1, args.n))
+        if not ok then warn("[CustomUI] ошибка в callback: " .. tostring(err)) end
+    end)
 end
 
 local function corner(r) return make("UICorner", {CornerRadius = UDim.new(0, r)}) end
@@ -274,6 +275,7 @@ end
 --// ===== Библиотека =====
 local Library = {}
 Library.__index = Library
+Library.Version = "3.1"
 
 function Library:CreateWindow(cfg)
     cfg = cfg or {}
@@ -1058,7 +1060,8 @@ function Library:AddTab(name)
         return {Set = function(_, t) l.Text = t end}
     end
 
-    function tab:AddButton(opts)
+    function tab:AddButton(opts, callback)
+        if type(opts) ~= "table" then opts = {Title = opts, Callback = callback} end
         local b = make("TextButton", {
             Size = UDim2.new(1, 0, 0, 38), BackgroundColor3 = Theme.Element, Text = opts.Title or "Button",
             TextColor3 = Theme.Text, Font = Theme.Font, TextSize = 14, AutoButtonColor = false, Parent = page,
@@ -1067,11 +1070,12 @@ function Library:AddTab(name)
         shine(b)
         pressable(b, b)
         b.MouseButton1Click:Connect(function()
-            if opts.Callback then task.spawn(opts.Callback) end
+            if opts.Callback then fire(opts.Callback) end
         end)
     end
 
-    function tab:AddToggle(opts)
+    function tab:AddToggle(opts, default, callback)
+        if type(opts) ~= "table" then opts = {Title = opts, Default = default, Callback = callback} end
         local state = opts.Default or false
         local f = row(38)
         make("TextLabel", {
@@ -1116,21 +1120,22 @@ function Library:AddTab(name)
             }, 0.35, Enum.EasingStyle.Back)
         end
         function obj:Set(v, silent)
+            v = v and true or false
             local changed = v ~= state
             state = v
             render()
             if changed and state then burst() end
-            if not silent and opts.Callback then task.spawn(opts.Callback, state) end
+            if changed and not silent and opts.Callback then fire(opts.Callback, state) end
         end
         function obj:Get() return state end
         click.MouseButton1Click:Connect(function() obj:Set(not state) end)
         render()
-        table.insert(window._hooks, render)
         register(opts, obj)
         return obj
     end
 
-    function tab:AddSlider(opts)
+    function tab:AddSlider(opts, min, max, default, callback)
+        if type(opts) ~= "table" then opts = {Title = opts, Min = min, Max = max, Default = default, Callback = callback} end
         local min, max = opts.Min or 0, opts.Max or 100
         local step = opts.Step or 1
         local value = math.clamp(opts.Default or min, min, max)
@@ -1158,13 +1163,15 @@ function Library:AddTab(name)
         local obj = {}
         local function setValue(v, silent, fast)
             v = math.clamp(math.floor((v - min) / step + 0.5) * step + min, min, max)
+            v = math.floor(v * 1000 + 0.5) / 1000
+            local prev = value
             value = v
             valLabel.Text = tostring(v)
             local frac = (max == min) and 0 or (v - min) / (max - min)
             local t = fast and 0.06 or 0.25
             tween(fill, {Size = UDim2.fromScale(frac, 1)}, t)
             tween(knob, {Position = UDim2.fromScale(frac, 0.5)}, t)
-            if not silent and opts.Callback then task.spawn(opts.Callback, v) end
+            if not silent and opts.Callback and v ~= prev then fire(opts.Callback, v) end
         end
         function obj:Set(v, silent) setValue(v, silent) end
         function obj:Get() return value end
@@ -1199,6 +1206,57 @@ function Library:AddTab(name)
         return obj
     end
 
+    function tab:AddKeybind(opts, default, callback)
+        if type(opts) ~= "table" then opts = {Title = opts, Default = default, Callback = callback} end
+        local function toKey(v)
+            if typeof(v) == "EnumItem" then return v end
+            if type(v) == "string" then
+                local ok, kc = pcall(function() return Enum.KeyCode[v] end)
+                if ok then return kc end
+            end
+            return nil
+        end
+        local key = toKey(opts.Default)
+        local listening = false
+
+        local f = row(38)
+        make("TextLabel", {
+            Size = UDim2.new(1, -120, 1, 0), Position = UDim2.fromOffset(12, 0), BackgroundTransparency = 1,
+            Text = opts.Title or "Keybind", TextColor3 = Theme.Text, Font = Theme.Font, TextSize = 14,
+            TextXAlignment = Enum.TextXAlignment.Left, Parent = f,
+        })
+        local btn = make("TextButton", {
+            Size = UDim2.fromOffset(90, 26), Position = UDim2.new(1, -102, 0.5, -13), BackgroundColor3 = Theme.Bg,
+            Text = key and key.Name or "None", TextColor3 = Theme.Accent, Font = Theme.FontBold, TextSize = 12,
+            AutoButtonColor = false, Parent = f,
+        }, {corner(6)})
+
+        local obj = {}
+        local function show() btn.Text = listening and "..." or (key and key.Name or "None") end
+        function obj:Get() return key and key.Name or "" end
+        function obj:Set(v, silent)
+            local kc = toKey(v)
+            if not kc then return end
+            local changed = kc ~= key
+            key, listening = kc, false
+            show()
+            if changed and not silent and opts.Callback then fire(opts.Callback, key) end
+        end
+        btn.MouseButton1Click:Connect(function() listening = true; show() end)
+        table.insert(window._conns, UserInputService.InputBegan:Connect(function(input)
+            if listening and input.UserInputType == Enum.UserInputType.Keyboard then
+                if input.KeyCode == Enum.KeyCode.Escape then
+                    listening = false
+                    show()
+                else
+                    obj:Set(input.KeyCode)
+                end
+            end
+        end))
+        register(opts, obj)
+        return obj
+    end
+
     function tab:AddTextbox(opts)
         local f = row(38)
         make("TextLabel", {
@@ -1222,11 +1280,11 @@ function Library:AddTab(name)
         function obj:Get() return box.Text end
         function obj:Set(v, silent)
             box.Text = tostring(v or "")
-            if not silent and opts.Callback then task.spawn(opts.Callback, box.Text) end
+            if not silent and opts.Callback then fire(opts.Callback, box.Text) end
         end
         box.FocusLost:Connect(function()
             tween(fs, {Transparency = 1})
-            if opts.Callback then task.spawn(opts.Callback, box.Text) end
+            if opts.Callback then fire(opts.Callback, box.Text) end
         end)
         register(opts, obj)
         return obj
@@ -1291,11 +1349,12 @@ function Library:AddTab(name)
 
         function obj:Get() return value end
         function obj:Set(v, silent)
+            local changed = v ~= value
             value = v
             current.Text = v ~= nil and tostring(v) or "—"
             rebuild()
             setOpen(false)
-            if not silent and opts.Callback then task.spawn(opts.Callback, v) end
+            if changed and not silent and opts.Callback then fire(opts.Callback, v) end
         end
         function obj:SetOptions(newOptions)
             options = newOptions or {}
@@ -1305,11 +1364,11 @@ function Library:AddTab(name)
 
         header.MouseButton1Click:Connect(function() setOpen(not open) end)
         rebuild()
-        table.insert(window._hooks, rebuild)
         register(opts, obj)
         return obj
     end
 
+    tab.AddBind = tab.AddKeybind
     return tab
 end
 
@@ -1508,42 +1567,6 @@ function Library:AddConfigTab(title)
     return tab
 end
 
---// ===== Готовая вкладка настроек (внешний вид, эффекты, производительность) =====
-function Library:AddSettingsTab(title)
-    local window = self
-    local tab = self:AddTab(title or "Настройки")
-
-    local names = {}
-    for _, p in ipairs(Palettes) do names[#names + 1] = p[1] end
-
-    tab:AddSection("Внешний вид")
-    tab:AddDropdown({Title = "Цветовая схема", Flag = "ui_palette", Options = names, Default = self._paletteName,
-        Callback = function(v) window:SetPalette(v) end})
-    tab:AddDropdown({Title = "Фон", Flag = "ui_bg", Options = {"Matrix", "Particles", "Grid", "Aurora", "None"}, Default = self.FX.bg,
-        Callback = function(v) window:SetBackground(v) end})
-    tab:AddSlider({Title = "Масштаб (%)", Flag = "ui_scale", Min = 70, Max = 130, Step = 5, Default = 100,
-        Callback = function(v) window:SetScale(v / 100) end})
-    tab:AddSlider({Title = "Прозрачность (%)", Flag = "ui_alpha", Min = 0, Max = 50, Step = 5, Default = 0,
-        Callback = function(v) window:SetOpacity(v / 100) end})
-
-    tab:AddSection("Эффекты")
-    tab:AddToggle({Title = "Лазер по контуру", Flag = "ui_laser", Default = self.FX.laser, Callback = function(v) window:SetEffect("laser", v) end})
-    tab:AddToggle({Title = "Радужный лазер", Flag = "ui_rainbow", Default = false, Callback = function(v) window:SetEffect("rainbow", v) end})
-    tab:AddToggle({Title = "Свечение вокруг окна", Flag = "ui_glow", Default = true, Callback = function(v) window:SetEffect("glow", v) end})
-    tab:AddToggle({Title = "Сканлайн", Flag = "ui_scan", Default = true, Callback = function(v) window:SetEffect("scan", v) end})
-    tab:AddToggle({Title = "Прожектор за курсором", Flag = "ui_spot", Default = true, Callback = function(v) window:SetEffect("spot", v) end})
-
-    tab:AddSection("Производительность")
-    tab:AddDropdown({Title = "Качество", Flag = "ui_quality", Options = {"Auto", "High", "Medium", "Low"},
-        Default = self.FX.auto and "Auto" or self.FX.level, Callback = function(v) window:SetQuality(v) end})
-
-    tab:AddSection("Окно")
-    tab:AddButton({Title = "Свернуть / развернуть", Callback = function() window:Collapse() end})
-    tab:AddButton({Title = "Сбросить позицию", Callback = function() window:ResetPosition() end})
-    tab:AddButton({Title = "Закрыть меню", Callback = function() window:Destroy() end})
-    return tab
-end
-
 function Library:AddSettingsTab(title)
     local window = self
     local tab = self:AddTab(title or "Настройки")
@@ -1567,7 +1590,6 @@ end
 --// local Window = Library:CreateWindow({Title = "RS-HOME | RS-vano", ButtonText = "RS", Folder = "RS-HOME", Preset = "Hacker", Background = "Matrix"})
 --// local Main = Window:AddTab("Main")
 --// Main:AddToggle({Title = "Опция", Flag = "opt", Callback = function(v) end})
---// Window:AddSettingsTab()   -- цвета, фон, эффекты, качество
 --// Window:AddSettingsTab()   -- качество, размытие, лазер, радуга
 --// Window:AddConfigTab()
 --// Window:LoadAutoload()
