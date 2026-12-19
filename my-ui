@@ -275,7 +275,7 @@ end
 --// ===== Библиотека =====
 local Library = {}
 Library.__index = Library
-Library.Version = "3.1"
+Library.Version = "3.2"
 
 function Library:CreateWindow(cfg)
     cfg = cfg or {}
@@ -290,6 +290,8 @@ function Library:CreateWindow(cfg)
     local self = setmetatable({}, Library)
     self.Tabs = {}
     self.Flags = {}
+    self.Defaults = {}
+    self._mem = {}
     self.Folder = cfg.Folder or "CustomUI"
     self._conns = {}
     local function reg(c) table.insert(self._conns, c) end
@@ -971,7 +973,11 @@ function Library:AddTab(name)
     tab.Index = index
 
     local function register(opts, obj)
-        if opts.Flag then window.Flags[opts.Flag] = obj end
+        if opts.Flag then
+            window.Flags[opts.Flag] = obj
+            local ok, v = pcall(obj.Get, obj)
+            if ok then window.Defaults[opts.Flag] = v end
+        end
     end
 
     local btn = make("TextButton", {
@@ -1402,81 +1408,165 @@ function Library:Notify(text, duration)
 end
 
 --// ===== Система конфигов =====
--- Сохраняются все элементы, у которых задан Flag = "уникальное_имя".
+-- Сохраняются все элементы с Flag = "уникальное_имя".
+-- Формат файла: {"_meta": {...}, "flags": {флаг = значение}}; старый плоский формат тоже читается.
+-- Без доступа к файлам конфиги живут в памяти до выхода из игры.
+local CFG_VERSION = 1
+
 function Library:_ensureFolder()
     if not isfolder(self.Folder) then makefolder(self.Folder) end
 end
 
+function Library:_path(name)
+    return self.Folder .. "/" .. name .. ".json"
+end
+
+function Library:_collect()
+    local data = {}
+    for flag, obj in pairs(self.Flags) do
+        local ok, v = pcall(obj.Get, obj)
+        if ok and v ~= nil then data[flag] = v end
+    end
+    return data
+end
+
+-- Применяет значения только к существующим флагам и только совпадающего типа
+function Library:_apply(data)
+    local applied, skipped = 0, 0
+    local keys = {}
+    for flag in pairs(data) do keys[#keys + 1] = flag end
+    table.sort(keys)
+    for _, flag in ipairs(keys) do
+        local obj, value = self.Flags[flag], data[flag]
+        local okGet, cur
+        if obj then okGet, cur = pcall(obj.Get, obj) end
+        if obj and okGet and type(cur) == type(value) then
+            pcall(obj.Set, obj, value)
+            applied += 1
+        else
+            skipped += 1
+        end
+    end
+    return applied, skipped
+end
+
+function Library:ExportConfig()
+    return HttpService:JSONEncode({
+        _meta = {v = CFG_VERSION, lib = Library.Version, time = os.time()},
+        flags = self:_collect(),
+    })
+end
+
+function Library:ImportConfig(str)
+    local ok, data = pcall(function() return HttpService:JSONDecode(tostring(str or "")) end)
+    if not ok or type(data) ~= "table" then return false, "Некорректные данные" end
+    local flags = (type(data.flags) == "table") and data.flags or data
+    local applied, skipped = self:_apply(flags)
+    return true, applied, skipped
+end
+
+function Library:ResetConfig()
+    local n = 0
+    for flag, obj in pairs(self.Flags) do
+        local d = self.Defaults[flag]
+        if d ~= nil then
+            pcall(obj.Set, obj, d)
+            n += 1
+        end
+    end
+    return n
+end
+
 function Library:ListConfigs()
     local list = {}
-    if not fsReady() then return list end
-    self:_ensureFolder()
-    local ok, files = pcall(listfiles, self.Folder)
-    if ok and type(files) == "table" then
-        for _, path in ipairs(files) do
-            local n = tostring(path):match("([^/\\]+)%.json$")
-            if n then table.insert(list, n) end
+    if fsReady() then
+        self:_ensureFolder()
+        local ok, files = pcall(listfiles, self.Folder)
+        if ok and type(files) == "table" then
+            for _, path in ipairs(files) do
+                local n = tostring(path):match("([^/\\]+)%.json$")
+                if n then table.insert(list, n) end
+            end
         end
+    else
+        for n in pairs(self._mem) do table.insert(list, n) end
     end
     table.sort(list)
     return list
 end
 
 function Library:SaveConfig(name)
-    if not fsReady() then return false, "Файловая система недоступна" end
     name = cleanName(name)
     if name == "" then return false, "Введи название конфига" end
-    self:_ensureFolder()
-    local data = {}
-    for flag, obj in pairs(self.Flags) do data[flag] = obj:Get() end
-    local ok, err = pcall(function()
-        writefile(self.Folder .. "/" .. name .. ".json", HttpService:JSONEncode(data))
-    end)
-    if not ok then return false, tostring(err) end
-    return true, name
-end
-
-function Library:LoadConfig(name)
-    if not fsReady() then return false, "Файловая система недоступна" end
-    name = cleanName(name)
-    local path = self.Folder .. "/" .. name .. ".json"
-    if name == "" or not isfile(path) then return false, "Конфиг не найден" end
-    local ok, data = pcall(function() return HttpService:JSONDecode(readfile(path)) end)
-    if not ok or type(data) ~= "table" then return false, "Файл повреждён" end
-    for flag, value in pairs(data) do
-        local obj = self.Flags[flag]
-        if obj then pcall(obj.Set, obj, value) end
+    local encoded = self:ExportConfig()
+    if fsReady() then
+        self:_ensureFolder()
+        local ok, err = pcall(writefile, self:_path(name), encoded)
+        if not ok then return false, tostring(err) end
+    else
+        self._mem[name] = encoded
     end
     return true, name
 end
 
-function Library:DeleteConfig(name)
-    if not fsReady() then return false, "Файловая система недоступна" end
+function Library:LoadConfig(name)
     name = cleanName(name)
-    local path = self.Folder .. "/" .. name .. ".json"
-    if name == "" or not isfile(path) then return false, "Конфиг не найден" end
-    local ok, err = pcall(delfile, path)
-    if not ok then return false, tostring(err) end
+    if name == "" then return false, "Выбери конфиг" end
+    local raw
+    if fsReady() then
+        local path = self:_path(name)
+        if not isfile(path) then return false, "Конфиг не найден" end
+        local ok, res = pcall(readfile, path)
+        if not ok then return false, tostring(res) end
+        raw = res
+    else
+        raw = self._mem[name]
+        if not raw then return false, "Конфиг не найден" end
+    end
+    local ok, applied, skipped = self:ImportConfig(raw)
+    if not ok then return false, "Файл повреждён" end
+    return true, name, applied, skipped
+end
+
+function Library:DeleteConfig(name)
+    name = cleanName(name)
+    if name == "" then return false, "Выбери конфиг" end
+    if fsReady() then
+        local path = self:_path(name)
+        if not isfile(path) then return false, "Конфиг не найден" end
+        local ok, err = pcall(delfile, path)
+        if not ok then return false, tostring(err) end
+    else
+        if not self._mem[name] then return false, "Конфиг не найден" end
+        self._mem[name] = nil
+    end
     return true, name
 end
 
 function Library:SetAutoload(name)
-    if not fsReady() then return false end
+    name = (name and name ~= "") and cleanName(name) or nil
+    self._memAutoload = name
+    if not fsReady() then return true end
     self:_ensureFolder()
     local path = self.Folder .. "/autoload.txt"
-    if name and name ~= "" then
-        writefile(path, name)
+    if name then
+        pcall(writefile, path, name)
     elseif isfile(path) then
-        delfile(path)
+        pcall(delfile, path)
     end
     return true
 end
 
 function Library:GetAutoload()
-    if not fsReady() then return nil end
-    local path = self.Folder .. "/autoload.txt"
-    if isfile(path) then return readfile(path) end
-    return nil
+    if fsReady() then
+        local path = self.Folder .. "/autoload.txt"
+        if isfile(path) then
+            local ok, res = pcall(readfile, path)
+            if ok and res and res ~= "" then return res end
+        end
+        return nil
+    end
+    return self._memAutoload
 end
 
 -- Вызывай после создания всех вкладок и элементов
@@ -1488,19 +1578,42 @@ function Library:LoadAutoload()
     end
 end
 
+-- Автосохранение раз в 5 секунд, если значения изменились (nil отключает)
+function Library:SetAutosave(name)
+    self._autosaveName = name and cleanName(name) or nil
+    if self._autosaveName and not self._autosaveRunning then
+        self._autosaveRunning = true
+        task.spawn(function()
+            local last = ""
+            while self.Gui and self.Gui.Parent and self._autosaveName do
+                task.wait(5)
+                local nm = self._autosaveName
+                if nm then
+                    local ok, enc = pcall(function() return HttpService:JSONEncode(self:_collect()) end)
+                    if ok and enc ~= last then
+                        last = enc
+                        self:SaveConfig(nm)
+                    end
+                end
+            end
+            self._autosaveRunning = false
+        end)
+    end
+end
+
 function Library:AddConfigTab(title)
     local window = self
     local tab = self:AddTab(title or "Конфиги")
     local selected
 
-    tab:AddSection("Конфиги")
+    tab:AddSection("Профили")
     local nameBox = tab:AddTextbox({Title = "Название", Placeholder = "my_config"})
     local dropdown
     dropdown = tab:AddDropdown({
         Title = "Список", Options = self:ListConfigs(),
         Callback = function(v)
             selected = v
-            nameBox:Set(v, true)
+            nameBox:Set(v or "", true)
         end,
     })
     local autoLabel = tab:AddLabel("Автозагрузка: " .. (self:GetAutoload() or "нет"))
@@ -1523,8 +1636,12 @@ function Library:AddConfigTab(title)
 
     tab:AddButton({Title = "Загрузить", Callback = function()
         if not selected then return window:Notify("Выбери конфиг в списке") end
-        local ok, res = window:LoadConfig(selected)
-        window:Notify(ok and ("Загружено: " .. res) or res)
+        local ok, res, applied, skipped = window:LoadConfig(selected)
+        if ok then
+            window:Notify("Загружено: " .. res .. " (" .. applied .. (skipped > 0 and (", пропущено " .. skipped) or "") .. ")")
+        else
+            window:Notify(res)
+        end
     end})
 
     tab:AddButton({Title = "Удалить", Callback = function()
@@ -1543,15 +1660,16 @@ function Library:AddConfigTab(title)
     end})
 
     tab:AddButton({Title = "Обновить список", Callback = refresh})
+    tab:AddButton({Title = "Сбросить всё по умолчанию", Callback = function()
+        window:Notify("Сброшено элементов: " .. window:ResetConfig())
+    end})
 
-    tab:AddSection("Автозагрузка")
+    tab:AddSection("Автозагрузка и автосохранение")
     tab:AddButton({Title = "Загружать выбранный при запуске", Callback = function()
         if not selected then return window:Notify("Выбери конфиг в списке") end
         if window:SetAutoload(selected) then
             autoLabel:Set("Автозагрузка: " .. selected)
             window:Notify("Автозагрузка: " .. selected)
-        else
-            window:Notify("Файловая система недоступна")
         end
     end})
     tab:AddButton({Title = "Отключить автозагрузку", Callback = function()
@@ -1559,9 +1677,41 @@ function Library:AddConfigTab(title)
         autoLabel:Set("Автозагрузка: нет")
         window:Notify("Автозагрузка отключена")
     end})
+    tab:AddToggle({Title = "Автосохранение (каждые 5 сек)", Callback = function(v)
+        if v then
+            local nm = cleanName(nameBox:Get())
+            if nm == "" then nm = selected or "autosave" end
+            window:SetAutosave(nm)
+            window:Notify("Автосохранение: " .. nm)
+        else
+            window:SetAutosave(nil)
+            window:Notify("Автосохранение выключено")
+        end
+    end})
+
+    tab:AddSection("Обмен")
+    local exportBox = tab:AddTextbox({Title = "Экспорт (код)", Placeholder = "нажми кнопку ниже"})
+    tab:AddButton({Title = "Экспортировать текущие настройки", Callback = function()
+        local str = window:ExportConfig()
+        exportBox:Set(str, true)
+        if type(setclipboard) == "function" and pcall(setclipboard, str) then
+            window:Notify("Код скопирован в буфер")
+        else
+            window:Notify("Скопируй код из поля выше")
+        end
+    end})
+    local importBox = tab:AddTextbox({Title = "Импорт (код)", Placeholder = "вставь код сюда"})
+    tab:AddButton({Title = "Импортировать из кода", Callback = function()
+        local ok, applied, skipped = window:ImportConfig(importBox:Get())
+        if ok then
+            window:Notify("Импортировано: " .. applied .. (skipped > 0 and (", пропущено " .. skipped) or ""))
+        else
+            window:Notify(applied)
+        end
+    end})
 
     if not fsReady() then
-        tab:AddLabel("Этот запуск не поддерживает работу с файлами")
+        tab:AddLabel("Нет доступа к файлам: конфиги хранятся до выхода из игры")
     end
 
     return tab
