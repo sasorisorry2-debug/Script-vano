@@ -11,7 +11,7 @@ local Window = Library:CreateWindow({
 
 -- Validate the UI API early so a library mismatch produces a clear message.
 assert(type(Window.AddTab) == "function", "RS-HOME: UI library has no AddTab method")
-assert(type(Window.AddFloatButton) == "function", "RS-HOME: UI library has no AddFloatButton method")
+-- AddFloatButton проверяем не через assert, а через fallback в createFloatButton
 
 --// Tabs
 local Tab_Main = Window:AddTab("Main")
@@ -135,6 +135,20 @@ end)
 
 Players.PlayerRemoving:Connect(ResetPlayerRootPart)
 
+Players.PlayerAdded:Connect(function(player)
+    player.CharacterAdded:Connect(function()
+        OriginalHitboxProperties[player.UserId] = nil
+        OriginalSizes[player.UserId] = nil
+    end)
+end)
+
+if LocalPlayer then
+    LocalPlayer.CharacterAdded:Connect(function()
+        OriginalHitboxProperties[LocalPlayer.UserId] = nil
+        OriginalSizes[LocalPlayer.UserId] = nil
+    end)
+end
+
 --==================================================
 -- ESP MODULE
 --==================================================
@@ -165,6 +179,8 @@ local ESP = {
     ShowPlayerState = true,
     ShowOutline = false,
     UseTeamColor = true,
+    VisibleCheck = false,
+    ColorByVisibility = true,
     HealthColorMode = "gradient",
     HealthColorFunction = getHealthColor,
 }
@@ -175,6 +191,9 @@ local Highlights = {}
 -- Drawing is not exposed by every executor. Keep ESP from crashing when absent.
 local DrawingAPI = Drawing
 local DrawingAvailable = DrawingAPI ~= nil and type(DrawingAPI.new) == "function"
+if not DrawingAvailable then
+    warn("RS-HOME: Drawing API недоступен — ESP не будет рисоваться (только Highlight)")
+end
 local function newDrawing(drawingType, props)
     local obj
     if DrawingAvailable then
@@ -187,6 +206,12 @@ local function newDrawing(drawingType, props)
     end
 
     if not obj then
+        if not DrawingAvailable then
+            -- уже предупреждали выше, не спамим
+        else
+            warn("RS-HOME: Drawing.new вернул nil — отключаю Drawing API")
+            DrawingAvailable = false
+        end
         -- No-op object: the menu and Highlight outline still work without Drawing API.
         obj = {Visible = false}
         function obj:Remove() end
@@ -220,7 +245,9 @@ local function getBoxScreenPoints(cframe, size)
             for z = -1, 1, 2 do
                 local corner = cframe * Vector3.new(half.X * x, half.Y * y, half.Z * z)
                 local screenPos, onScreen = Camera:WorldToViewportPoint(corner)
-                if not onScreen then visible = false end
+                if screenPos.Z <= 0 then
+                    visible = false
+                end
                 table.insert(points, Vector2.new(screenPos.X, screenPos.Y))
             end
         end
@@ -244,7 +271,28 @@ local function cleanupHighlight(player)
     end
 end
 
-local function updateHighlight(player, character)
+local function isPlayerVisible(player)
+    local character = player.Character
+    local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+    local camera = workspace.CurrentCamera or Camera
+    if not rootPart or not camera then return false end
+
+    local origin = camera.CFrame.Position
+    local direction = rootPart.Position - origin
+
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    local filter = {character}
+    if LocalPlayer.Character then
+        table.insert(filter, LocalPlayer.Character)
+    end
+    params.FilterDescendantsInstances = filter
+
+    local hit = workspace:Raycast(origin, direction, params)
+    return hit == nil
+end
+
+local function updateHighlight(player, character, visible)
     local highlight = Highlights[player]
     if not highlight or not highlight.Parent then
         highlight = Instance.new("Highlight")
@@ -253,12 +301,17 @@ local function updateHighlight(player, character)
         Highlights[player] = highlight
     end
     highlight.Adornee = character
-    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
     if ESP.ShowOutline then
         highlight.Enabled = true
-        local targetColor = ESP.UseTeamColor and player.TeamColor.Color or (player.Team == LocalPlayer.Team and COLOR_FRIEND or COLOR_ENEMY)
+        local targetColor
+        if ESP.ColorByVisibility then
+            targetColor = visible and Color3.fromRGB(0, 255, 0) or Color3.fromRGB(255, 0, 0)
+        else
+            targetColor = ESP.UseTeamColor and player.TeamColor.Color or (player.Team == LocalPlayer.Team and COLOR_FRIEND or COLOR_ENEMY)
+        end
         highlight.FillColor = targetColor
         highlight.OutlineColor = targetColor
+        highlight.DepthMode = visible and Enum.HighlightDepthMode.AlwaysOnTop or Enum.HighlightDepthMode.Occluded
     else
         highlight.Enabled = false
     end
@@ -284,14 +337,16 @@ RunService.RenderStepped:Connect(function()
             local rootPart = character and character:FindFirstChild("HumanoidRootPart")
 
             if character and humanoid and humanoid.Health > 0 and rootPart then
-                if isDrawingEnabled then
-                    updateHighlight(player, character)
+                local visible = isPlayerVisible(player)
+                local passesVisibleCheck = not ESP.VisibleCheck or visible
+                if isDrawingEnabled and passesVisibleCheck then
+                    updateHighlight(player, character, visible)
                     local success, cframe, size = pcall(function()
                         return character:GetBoundingBox()
                     end)
                     if success and cframe and size then
-                        local points, visible = getBoxScreenPoints(cframe, size)
-                        if not visible then
+                        local points, boxVisible = getBoxScreenPoints(cframe, size)
+                        if not boxVisible then
                             hideAllDrawing(ESPObjects[player])
                         else
                             local data = ESPObjects[player] or createESPElements()
@@ -316,25 +371,44 @@ RunService.RenderStepped:Connect(function()
                             local healthPercent = math.floor(healthRatio * 100)
                             local playerState = humanoid.Health > 0 and "Alive" or "Dead"
 
+                            local boxColor = COLOR_BOX
+                            local nameColor = COLOR_NAME
+                            local tracerColor = COLOR_TRACER
+                            local infoColor = COLOR_INFO_TEXT
+
+                            if ESP.ColorByVisibility then
+                                if visible then
+                                    boxColor = Color3.fromRGB(0, 255, 0)
+                                    nameColor = Color3.fromRGB(0, 255, 0)
+                                    tracerColor = Color3.fromRGB(0, 255, 0)
+                                    infoColor = Color3.fromRGB(0, 255, 0)
+                                else
+                                    boxColor = Color3.fromRGB(255, 0, 0)
+                                    nameColor = Color3.fromRGB(255, 0, 0)
+                                    tracerColor = Color3.fromRGB(255, 0, 0)
+                                    infoColor = Color3.fromRGB(255, 0, 0)
+                                end
+                            end
+
                             data.Box.Visible = ESP.ShowBoxes
                             if ESP.ShowBoxes then
                                 data.Box.Position = Vector2.new(slimX, minY)
                                 data.Box.Size = Vector2.new(slimWidth, boxHeight)
-                                data.Box.Color = COLOR_BOX
+                                data.Box.Color = boxColor
                             end
 
                             data.Name.Visible = ESP.ShowNames
                             if ESP.ShowNames then
                                 data.Name.Text = player.Name
                                 data.Name.Position = Vector2.new(slimX + slimWidth / 2, minY - 20)
-                                data.Name.Color = COLOR_NAME
+                                data.Name.Color = nameColor
                             end
 
                             data.Tracer.Visible = ESP.ShowTracers
                             if ESP.ShowTracers then
                                 data.Tracer.From = screenCenter
                                 data.Tracer.To = Vector2.new(slimX + slimWidth / 2, maxY)
-                                data.Tracer.Color = COLOR_TRACER
+                                data.Tracer.Color = tracerColor
                             end
 
                             data.HealthBar.Visible = ESP.ShowHealth
@@ -353,7 +427,7 @@ RunService.RenderStepped:Connect(function()
                             if #infoParts > 0 then
                                 data.InfoText.Text = table.concat(infoParts, " | ")
                                 data.InfoText.Position = Vector2.new(slimX + slimWidth / 2, maxY + 10)
-                                data.InfoText.Color = COLOR_INFO_TEXT
+                                data.InfoText.Color = infoColor
                             end
                         end
                     else
@@ -400,20 +474,22 @@ local AimFloat = createFloatButton({
     Visible = false,
 })
 
-local function getClosestToCursor()
+local function getClosestToScreenCenter()
     local closestPlayer = nil
     local shortestDistance = math.huge
-    local cursorPos = UserInputService:GetMouseLocation()
+    local camera = workspace.CurrentCamera or Camera
+    if not camera then return nil end
+
+    local screenCenter = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
 
     for _, player in ipairs(Players:GetPlayers()) do
         if player ~= LocalPlayer and player.Character then
             local hrp = player.Character:FindFirstChild("HumanoidRootPart")
             local hum = player.Character:FindFirstChildOfClass("Humanoid")
             if hrp and hum and hum.Health > 0 then
-                local camera = workspace.CurrentCamera or Camera
                 local screenPos, onScreen = camera:WorldToViewportPoint(hrp.Position)
-                if onScreen then
-                    local distance = (Vector2.new(screenPos.X, screenPos.Y) - cursorPos).Magnitude
+                if onScreen and screenPos.Z > 0 then
+                    local distance = (Vector2.new(screenPos.X, screenPos.Y) - screenCenter).Magnitude
                     if distance < shortestDistance then
                         shortestDistance = distance
                         closestPlayer = player
@@ -427,7 +503,7 @@ end
 
 local function setCamlockState(state)
     CamlockEnabled = state and true or false
-    lockedTarget = CamlockEnabled and getClosestToCursor() or nil
+    lockedTarget = CamlockEnabled and getClosestToScreenCenter() or nil
     if AimFloat.SetActive then AimFloat:SetActive(CamlockEnabled) end
     safeSetRef(UIRefs.AimToggle, CamlockEnabled)
 end
@@ -440,7 +516,7 @@ end)
 RunService.RenderStepped:Connect(function()
     if not CamlockEnabled then return end
     if not lockedTarget or not lockedTarget.Character then
-        lockedTarget = getClosestToCursor()
+        lockedTarget = getClosestToScreenCenter()
     end
     local character = lockedTarget and lockedTarget.Character
     local hrp = character and character:FindFirstChild("HumanoidRootPart")
@@ -449,10 +525,10 @@ RunService.RenderStepped:Connect(function()
         local camera = workspace.CurrentCamera or Camera
         if camera then
             Camera = camera
-            Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, hrp.Position)
+            Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, hrp.Position, Camera.CFrame.UpVector)
         end
     else
-        lockedTarget = getClosestToCursor()
+        lockedTarget = getClosestToScreenCenter()
     end
 end)
 
@@ -496,7 +572,13 @@ local function performBlinkStep(humanoid, hrp)
     local targetPos = origin + flatDir * TPWalkDistance
     local params = RaycastParams.new()
     params.FilterType = Enum.RaycastFilterType.Exclude
-    params.FilterDescendantsInstances = {LocalPlayer.Character}
+    local filter = {LocalPlayer.Character}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and p.Character then
+            table.insert(filter, p.Character)
+        end
+    end
+    params.FilterDescendantsInstances = filter
     local hit = workspace:Raycast(origin, flatDir * TPWalkDistance, params)
     if hit then
         targetPos = hit.Position - flatDir * 2.5
@@ -543,71 +625,10 @@ local Fly = {
     OriginalCollisions = {},
 }
 
--- Compact vertical controls are positioned beside the floating FLY button.
-local FlyControlsGui = Instance.new("ScreenGui")
-FlyControlsGui.Name = "RSHomeFlyControls"
-FlyControlsGui.ResetOnSpawn = false
-FlyControlsGui.IgnoreGuiInset = true
-FlyControlsGui.DisplayOrder = 100
-FlyControlsGui.Enabled = false
-FlyControlsGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
-
-local FlyUpButton = Instance.new("TextButton")
-local FlyDownButton = Instance.new("TextButton")
-
-local function styleFlyButton(button, name, caption)
-    button.Name = name
-    button.Size = UDim2.fromOffset(42, 42)
-    button.AnchorPoint = Vector2.new(0.5, 0.5)
-    button.BackgroundColor3 = Color3.fromRGB(35, 45, 60)
-    button.BackgroundTransparency = 0.12
-    button.BorderSizePixel = 0
-    button.Text = caption
-    button.TextColor3 = Color3.new(1, 1, 1)
-    button.TextSize = 22
-    button.Font = Enum.Font.GothamBold
-    button.AutoButtonColor = true
-    button.Active = true
-    button.Visible = false
-    button.Parent = FlyControlsGui
-    local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(1, 0)
-    corner.Parent = button
-    local stroke = Instance.new("UIStroke")
-    stroke.Color = Color3.fromRGB(150, 170, 205)
-    stroke.Transparency = 0.35
-    stroke.Thickness = 1
-    stroke.Parent = button
-end
-
-styleFlyButton(FlyUpButton, "FlyUp", "▲")
-styleFlyButton(FlyDownButton, "FlyDown", "▼")
-
+local FlyPanelGui
+local FlyFloat
 local heldFlyInputs = {}
-local function bindFlyHoldButton(button, stateName)
-    button.InputBegan:Connect(function(input)
-        local inputType = input.UserInputType
-        if inputType == Enum.UserInputType.Touch or inputType == Enum.UserInputType.MouseButton1 then
-            heldFlyInputs[input] = stateName
-            Fly[stateName] = true
-        end
-    end)
-end
-
-bindFlyHoldButton(FlyUpButton, "Up")
-bindFlyHoldButton(FlyDownButton, "Down")
-
-UserInputService.InputEnded:Connect(function(input)
-    local stateName = heldFlyInputs[input]
-    if stateName then
-        heldFlyInputs[input] = nil
-        local stillHeld = false
-        for _, heldState in pairs(heldFlyInputs) do
-            if heldState == stateName then stillHeld = true break end
-        end
-        Fly[stateName] = stillHeld
-    end
-end)
+local flyRespawnConn = nil
 
 local function FlyGetCharacter()
     local character = LocalPlayer.Character
@@ -642,29 +663,36 @@ end
 
 local function FlyStop()
     Fly.Enabled = false
+    if FlyFloat and FlyFloat.SetActive then
+        FlyFloat:SetActive(false)
+    end
+    if flyRespawnConn then flyRespawnConn:Disconnect(); flyRespawnConn = nil end
     if Fly.Connection then Fly.Connection:Disconnect(); Fly.Connection = nil end
     if Fly.InputBegan then Fly.InputBegan:Disconnect(); Fly.InputBegan = nil end
     if Fly.InputEnded then Fly.InputEnded:Disconnect(); Fly.InputEnded = nil end
     if Fly.BodyVelocity then Fly.BodyVelocity:Destroy(); Fly.BodyVelocity = nil end
     if Fly.BodyGyro then Fly.BodyGyro:Destroy(); Fly.BodyGyro = nil end
     Fly.Up, Fly.Down = false, false
-    table.clear(heldFlyInputs)
-    FlyControlsGui.Enabled = false
-    FlyUpButton.Visible = false
-    FlyDownButton.Visible = false
+    if FlyPanelGui then FlyPanelGui.Enabled = false end
     if Fly.Noclip then FlySetNoclip(false) end
     safeSetRef(UIRefs.FlyToggle, false)
 end
 
 local function FlyStart()
-    if Fly.Enabled then return end
+    if not Fly.Enabled then return end
     local character, humanoid, root = FlyGetCharacter()
-    if not character then return end
+    if not character then
+        if not flyRespawnConn then
+            flyRespawnConn = LocalPlayer.CharacterAdded:Connect(function()
+                if flyRespawnConn then flyRespawnConn:Disconnect(); flyRespawnConn = nil end
+                if Fly.Enabled then FlyStart() end
+            end)
+        end
+        return
+    end
+    if flyRespawnConn then flyRespawnConn:Disconnect(); flyRespawnConn = nil end
 
-    Fly.Enabled = true
-    FlyControlsGui.Enabled = true
-    FlyUpButton.Visible = true
-    FlyDownButton.Visible = true
+    if FlyPanelGui then FlyPanelGui.Enabled = true end
 
     Fly.BodyVelocity = Instance.new("BodyVelocity")
     Fly.BodyVelocity.MaxForce = Vector3.new(1e9, 1e9, 1e9)
@@ -701,15 +729,14 @@ local function FlyStart()
         if not Fly.Enabled then return end
         local currentCharacter, currentHumanoid, currentRoot = FlyGetCharacter()
         if not currentCharacter or currentRoot ~= root then
-            FlyStop()
+            task.defer(FlyStop)
             return
         end
 
         local camera = workspace.CurrentCamera
         if not camera then return end
 
-        -- MoveDirection is the player's joystick/WASD intent. Convert it to
-        -- camera-local input, then rebuild it using the camera's full 3D axes.
+        -- Летим строго по 3D-направлению камеры (вверх/вниз по джойстику/WASD тоже работают)
         local moveDirection = currentHumanoid.MoveDirection
         local cameraLocal = camera.CFrame:VectorToObjectSpace(moveDirection)
         local cameraMove = (camera.CFrame.LookVector * -cameraLocal.Z)
@@ -724,19 +751,38 @@ local function FlyStart()
             + Vector3.new(0, vertical * Fly.VerticalSpeed, 0)
 
         Fly.BodyVelocity.Velocity = velocity
+
+        local flatLook = Vector3.new(camera.CFrame.LookVector.X, 0, camera.CFrame.LookVector.Z)
+        if flatLook.Magnitude < 0.01 then
+            flatLook = Vector3.new(0, 0, -1)
+        else
+            flatLook = flatLook.Unit
+        end
         Fly.BodyGyro.CFrame = CFrame.lookAt(
             currentRoot.Position,
-            currentRoot.Position + camera.CFrame.LookVector
+            currentRoot.Position + flatLook
         )
     end)
+
+    if FlyFloat and FlyFloat.SetActive then
+        FlyFloat:SetActive(true)
+    end
 end
 
 local function FlySetState(state)
-    if state then FlyStart() else FlyStop() end
+    Fly.Enabled = state and true or false
+    if Fly.Enabled then
+        FlyStart()
+    else
+        FlyStop()
+    end
+    if FlyFloat and FlyFloat.SetActive then
+        FlyFloat:SetActive(Fly.Enabled)
+    end
     safeSetRef(UIRefs.FlyToggle, Fly.Enabled)
 end
 
-local FlyFloat = createFloatButton({
+FlyFloat = createFloatButton({
     Name = "FlyFloat",
     Text = "FLY",
     Flag = "pos_fly_btn",
@@ -750,20 +796,90 @@ FlyFloat.Button.MouseButton1Click:Connect(function()
     FlySetState(not Fly.Enabled)
 end)
 
--- Keep the vertical controls attached to the draggable FLY button.
-local FlyControlsPositionConnection
-FlyControlsPositionConnection = RunService.RenderStepped:Connect(function()
-    if not FlyFloat or not FlyFloat.Button or not FlyFloat.Button.Parent then return end
-    local button = FlyFloat.Button
-    local pos, size = button.AbsolutePosition, button.AbsoluteSize
-    local centerX, centerY = pos.X + size.X / 2, pos.Y + size.Y / 2
-    FlyUpButton.Position = UDim2.fromOffset(centerX, centerY - 48)
-    FlyDownButton.Position = UDim2.fromOffset(centerX, centerY + 48)
+-- Независимая панель управления вертикалью Fly (не привязана к FLY)
+FlyPanelGui = Instance.new("ScreenGui")
+FlyPanelGui.Name = "RSHomeFlyPanel"
+FlyPanelGui.ResetOnSpawn = false
+FlyPanelGui.IgnoreGuiInset = true
+FlyPanelGui.DisplayOrder = 100
+FlyPanelGui.Enabled = false
+FlyPanelGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local FlyPanelFrame = Instance.new("Frame")
+FlyPanelFrame.Name = "Panel"
+FlyPanelFrame.Size = UDim2.fromOffset(48, 108)
+FlyPanelFrame.Position = UDim2.new(1, -60, 0.5, -50)
+FlyPanelFrame.BackgroundColor3 = Color3.fromRGB(18, 22, 30)
+FlyPanelFrame.BackgroundTransparency = 0.25
+FlyPanelFrame.BorderSizePixel = 0
+FlyPanelFrame.Parent = FlyPanelGui
+
+local FlyPanelCorner = Instance.new("UICorner")
+FlyPanelCorner.CornerRadius = UDim.new(0, 14)
+FlyPanelCorner.Parent = FlyPanelFrame
+
+local function createPanelFlyButton(name, caption, posY)
+    local button = Instance.new("TextButton")
+    button.Name = name
+    button.Size = UDim2.fromOffset(44, 44)
+    button.Position = UDim2.new(0.5, 0, posY, 0)
+    button.AnchorPoint = Vector2.new(0.5, 0.5)
+    button.BackgroundColor3 = Color3.fromRGB(35, 45, 60)
+    button.BackgroundTransparency = 0.12
+    button.BorderSizePixel = 0
+    button.Text = caption
+    button.TextColor3 = Color3.new(1, 1, 1)
+    button.TextSize = 22
+    button.Font = Enum.Font.GothamBold
+    button.AutoButtonColor = true
+    button.Active = true
+    button.Parent = FlyPanelFrame
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(1, 0)
+    corner.Parent = button
+
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = Color3.fromRGB(150, 170, 205)
+    stroke.Transparency = 0.35
+    stroke.Thickness = 1
+    stroke.Parent = button
+
+    return button
+end
+
+local FlyPanelUpButton = createPanelFlyButton("FlyUp", "▲", 0.25)
+local FlyPanelDownButton = createPanelFlyButton("FlyDown", "▼", 0.75)
+
+local function bindPanelHoldButton(button, stateName)
+    button.InputBegan:Connect(function(input)
+        local inputType = input.UserInputType
+        if inputType == Enum.UserInputType.Touch or inputType == Enum.UserInputType.MouseButton1 then
+            heldFlyInputs[input] = stateName
+            Fly[stateName] = true
+        end
+    end)
+end
+
+bindPanelHoldButton(FlyPanelUpButton, "Up")
+bindPanelHoldButton(FlyPanelDownButton, "Down")
+
+UserInputService.InputEnded:Connect(function(input)
+    local stateName = heldFlyInputs[input]
+    if stateName then
+        heldFlyInputs[input] = nil
+        local stillHeld = false
+        for _, heldState in pairs(heldFlyInputs) do
+            if heldState == stateName then stillHeld = true break end
+        end
+        Fly[stateName] = stillHeld
+    end
 end)
 
 LocalPlayer.CharacterAdded:Connect(function()
     if Fly.Enabled then FlyStop() end
-    FlyControlsGui.Enabled = false
+    if FlyPanelGui then FlyPanelGui.Enabled = false end
+    table.clear(heldFlyInputs)
     Fly.Up, Fly.Down = false, false
     table.clear(Fly.OriginalCollisions)
 end)
@@ -969,6 +1085,20 @@ UIRefs.ESPTeamColor = Tab_ESP:AddToggle({
     Callback = function(value) ESP.UseTeamColor = value end,
 })
 
+Tab_ESP:AddSection("Проверка видимости")
+UIRefs.ESPVisibleCheck = Tab_ESP:AddToggle({
+    Title = "Visible Check (только видимые)",
+    Flag = "esp_visible_check",
+    Default = false,
+    Callback = function(value) ESP.VisibleCheck = value end,
+})
+UIRefs.ESPColorByVisibility = Tab_ESP:AddToggle({
+    Title = "Цвет по видимости (зелёный/красный)",
+    Flag = "esp_color_by_visibility",
+    Default = true,
+    Callback = function(value) ESP.ColorByVisibility = value end,
+})
+
 --==================================================
 -- INPUT: BINDS
 --==================================================
@@ -986,10 +1116,14 @@ end)
 --==================================================
 local function SyncAllFromUI()
     local function read(ref)
-        if ref and ref.Get then
-            local success, value = pcall(function() return ref:Get() end)
-            if success then return value end
+        if not ref then return nil end
+        for _, method in ipairs({"Get", "GetValue"}) do
+            if type(ref[method]) == "function" then
+                local ok, value = pcall(ref[method], ref)
+                if ok then return value end
+            end
         end
+        if ref.Value ~= nil then return ref.Value end
         return nil
     end
 
@@ -1037,6 +1171,8 @@ local function SyncAllFromUI()
         {UIRefs.ESPHealthPercent, "ShowHealthPercent"},
         {UIRefs.ESPState, "ShowPlayerState"},
         {UIRefs.ESPTeamColor, "UseTeamColor"},
+        {UIRefs.ESPVisibleCheck, "VisibleCheck"},
+        {UIRefs.ESPColorByVisibility, "ColorByVisibility"},
     }
     for _, item in ipairs(map) do
         local setting = read(item[1])
@@ -1045,9 +1181,15 @@ local function SyncAllFromUI()
 end
 
 local _origLoadConfig = Window.LoadConfig
-if _origLoadConfig then
+if type(_origLoadConfig) == "function" then
     Window.LoadConfig = function(win, name)
-        local results = table.pack(_origLoadConfig(win, name))
+        local ok, results = pcall(function()
+            return table.pack(_origLoadConfig(win, name))
+        end)
+        if not ok then
+            warn("RS-HOME: LoadConfig error: " .. tostring(results))
+            return
+        end
         if results[1] then
             task.defer(SyncAllFromUI)
         end
