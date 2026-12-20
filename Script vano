@@ -19,10 +19,32 @@ local Tab_Movement = Window:AddTab("Movement")
 local Tab_Aim = Window:AddTab("Aim")
 local Tab_ESP = Window:AddTab("ESP")
 
+-- TODO: проверить в Delta, поддерживает ли my-ui более 4 вкладок без обрезки/ошибки
+local function safeAddTab(title)
+    local ok, tab = pcall(function()
+        return Window:AddTab(title)
+    end)
+    if ok and tab and type(tab.AddToggle) == "function" then
+        return tab, true
+    end
+    return Tab_Main, false
+end
+
+local Tab_Binds, BindsIsSeparateTab = safeAddTab("Binds")
+local Tab_Mobile, MobileIsSeparateTab = safeAddTab("Mobile")
+
+local function safeAddSection(tab, title)
+    if tab and type(tab.AddSection) == "function" then
+        pcall(function() tab:AddSection(title) end)
+    end
+end
+
 --// Services
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local Lighting = game:GetService("Lighting")
 local LocalPlayer = Players.LocalPlayer
 local Camera = workspace.CurrentCamera
 local UIRefs = {}
@@ -445,19 +467,6 @@ RunService.RenderStepped:Connect(function()
     end
 end)
 
-Players.PlayerRemoving:Connect(function(player)
-    if ESPObjects[player] then
-        for _, obj in pairs(ESPObjects[player]) do
-            pcall(function() obj:Remove() end)
-        end
-        ESPObjects[player] = nil
-    end
-    if Highlights[player] then
-        Highlights[player]:Destroy()
-        Highlights[player] = nil
-    end
-end)
-
 --==================================================
 -- AIM: CAMLOCK
 --==================================================
@@ -473,6 +482,114 @@ local AimFloat = createFloatButton({
     Color = Color3.fromRGB(0, 255, 140),
     Visible = false,
 })
+
+local CamlockTargetGui = Instance.new("ScreenGui")
+CamlockTargetGui.Name = "RSHomeCamlockTarget"
+CamlockTargetGui.ResetOnSpawn = false
+CamlockTargetGui.IgnoreGuiInset = true
+CamlockTargetGui.DisplayOrder = 90
+CamlockTargetGui.Enabled = false
+CamlockTargetGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local CamlockTargetFrame = Instance.new("Frame")
+CamlockTargetFrame.Name = "TargetFrame"
+CamlockTargetFrame.Size = UDim2.fromOffset(180, 64)
+CamlockTargetFrame.Position = UDim2.new(0.5, -90, 0.12, 0) -- сверху по центру
+CamlockTargetFrame.BackgroundColor3 = Color3.fromRGB(18, 22, 30)
+CamlockTargetFrame.BackgroundTransparency = 0.2
+CamlockTargetFrame.BorderSizePixel = 0
+CamlockTargetFrame.Parent = CamlockTargetGui
+
+local frameCorner = Instance.new("UICorner")
+frameCorner.CornerRadius = UDim.new(0, 10)
+frameCorner.Parent = CamlockTargetFrame
+
+local frameStroke = Instance.new("UIStroke")
+frameStroke.Color = Color3.fromRGB(0, 255, 140)
+frameStroke.Transparency = 0.3
+frameStroke.Thickness = 1.5
+frameStroke.Parent = CamlockTargetFrame
+
+local avatarLabel = Instance.new("ImageLabel")
+avatarLabel.Name = "Avatar"
+avatarLabel.Size = UDim2.fromOffset(48, 48)
+avatarLabel.Position = UDim2.fromOffset(8, 8)
+avatarLabel.BackgroundColor3 = Color3.fromRGB(40, 45, 55)
+avatarLabel.BorderSizePixel = 0
+avatarLabel.Parent = CamlockTargetFrame
+local avatarCorner = Instance.new("UICorner")
+avatarCorner.CornerRadius = UDim.new(1, 0)
+avatarCorner.Parent = avatarLabel
+
+local nameLabel = Instance.new("TextLabel")
+nameLabel.Name = "Name"
+nameLabel.Size = UDim2.new(1, -70, 0, 22)
+nameLabel.Position = UDim2.fromOffset(64, 6)
+nameLabel.BackgroundTransparency = 1
+nameLabel.Text = ""
+nameLabel.TextColor3 = Color3.new(1, 1, 1)
+nameLabel.TextSize = 16
+nameLabel.Font = Enum.Font.GothamBold
+nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+nameLabel.Parent = CamlockTargetFrame
+
+local hpBack = Instance.new("Frame")
+hpBack.Name = "HPBack"
+hpBack.Size = UDim2.new(1, -70, 0, 10)
+hpBack.Position = UDim2.fromOffset(64, 34)
+hpBack.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+hpBack.BorderSizePixel = 0
+hpBack.Parent = CamlockTargetFrame
+local hpBackCorner = Instance.new("UICorner")
+hpBackCorner.CornerRadius = UDim.new(0, 5)
+hpBackCorner.Parent = hpBack
+
+local hpFill = Instance.new("Frame")
+hpFill.Name = "HPFill"
+hpFill.Size = UDim2.new(1, 0, 1, 0)
+hpFill.BackgroundColor3 = Color3.fromRGB(0, 255, 100)
+hpFill.BorderSizePixel = 0
+hpFill.Parent = hpBack
+local hpFillCorner = Instance.new("UICorner")
+hpFillCorner.CornerRadius = UDim.new(0, 5)
+hpFillCorner.Parent = hpFill
+
+local hpText = Instance.new("TextLabel")
+hpText.Name = "HPText"
+hpText.Size = UDim2.new(1, 0, 1, 0)
+hpText.BackgroundTransparency = 1
+hpText.Text = ""
+hpText.TextColor3 = Color3.new(1, 1, 1)
+hpText.TextSize = 10
+hpText.Font = Enum.Font.GothamBold
+hpText.Parent = hpBack
+
+local CamlockHighlight = nil
+
+local function createCamlockHighlight(character)
+    if CamlockHighlight then
+        pcall(function() CamlockHighlight:Destroy() end)
+        CamlockHighlight = nil
+    end
+    if not character or not character.Parent then return end
+    local h = Instance.new("Highlight")
+    h.Name = "CamlockHighlight"
+    h.Adornee = character
+    h.FillColor = Color3.fromRGB(0, 255, 140)
+    h.OutlineColor = Color3.fromRGB(0, 255, 140)
+    h.FillTransparency = 0.7
+    h.OutlineTransparency = 0
+    h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    h.Parent = character
+    CamlockHighlight = h
+end
+
+local function removeCamlockHighlight()
+    if CamlockHighlight then
+        pcall(function() CamlockHighlight:Destroy() end)
+        CamlockHighlight = nil
+    end
+end
 
 local function getClosestToScreenCenter()
     local closestPlayer = nil
@@ -501,11 +618,48 @@ local function getClosestToScreenCenter()
     return closestPlayer
 end
 
+local function getNearestByDistance()
+    local closestPlayer = nil
+    local shortestDistance = math.huge
+    local myChar = LocalPlayer.Character
+    local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+    if not myRoot then return nil end
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character then
+            local hrp = player.Character:FindFirstChild("HumanoidRootPart")
+            local hum = player.Character:FindFirstChildOfClass("Humanoid")
+            if hrp and hum and hum.Health > 0 then
+                local dist = (myRoot.Position - hrp.Position).Magnitude
+                if dist < shortestDistance then
+                    shortestDistance = dist
+                    closestPlayer = player
+                end
+            end
+        end
+    end
+    return closestPlayer
+end
+
 local function setCamlockState(state)
     CamlockEnabled = state and true or false
     lockedTarget = CamlockEnabled and getClosestToScreenCenter() or nil
     if AimFloat.SetActive then AimFloat:SetActive(CamlockEnabled) end
     safeSetRef(UIRefs.AimToggle, CamlockEnabled)
+
+    if CamlockEnabled and lockedTarget and lockedTarget.Character then
+        createCamlockHighlight(lockedTarget.Character)
+        CamlockTargetGui.Enabled = true
+        local targetNameLabel = CamlockTargetFrame:FindFirstChild("Name")
+        local targetAvatarLabel = CamlockTargetFrame:FindFirstChild("Avatar")
+        if targetNameLabel then targetNameLabel.Text = lockedTarget.Name end
+        if targetAvatarLabel then
+            targetAvatarLabel.Image = "rbxthumb://type=AvatarHeadShot&id=" .. tostring(lockedTarget.UserId) .. "&w=150&h=150"
+        end
+    else
+        removeCamlockHighlight()
+        CamlockTargetGui.Enabled = false
+    end
 end
 
 AimFloat.Button.MouseButton1Click:Connect(function()
@@ -514,7 +668,12 @@ AimFloat.Button.MouseButton1Click:Connect(function()
 end)
 
 RunService.RenderStepped:Connect(function()
-    if not CamlockEnabled then return end
+    if not CamlockEnabled then
+        if CamlockTargetGui.Enabled then
+            CamlockTargetGui.Enabled = false
+        end
+        return
+    end
     if not lockedTarget or not lockedTarget.Character then
         lockedTarget = getClosestToScreenCenter()
     end
@@ -527,19 +686,507 @@ RunService.RenderStepped:Connect(function()
             Camera = camera
             Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, hrp.Position, Camera.CFrame.UpVector)
         end
+
+        -- Обновляем подсветку, если цель сменилась
+        if CamlockHighlight and CamlockHighlight.Adornee ~= character then
+            createCamlockHighlight(character)
+        elseif not CamlockHighlight then
+            createCamlockHighlight(character)
+        end
+
+        -- Обновляем табличку
+        CamlockTargetGui.Enabled = true
+        local targetNameLabel = CamlockTargetFrame:FindFirstChild("Name")
+        local targetAvatarLabel = CamlockTargetFrame:FindFirstChild("Avatar")
+        local targetHpBack = CamlockTargetFrame:FindFirstChild("HPBack")
+        if targetNameLabel then targetNameLabel.Text = lockedTarget.Name end
+        if targetAvatarLabel then
+            local expectedImage = "rbxthumb://type=AvatarHeadShot&id=" .. tostring(lockedTarget.UserId) .. "&w=150&h=150"
+            if targetAvatarLabel.Image ~= expectedImage then
+                targetAvatarLabel.Image = expectedImage
+            end
+        end
+        if targetHpBack then
+            local targetHpFill = targetHpBack:FindFirstChild("HPFill")
+            local targetHpText = targetHpBack:FindFirstChild("HPText")
+            local ratio = math.clamp(humanoid.Health / math.max(humanoid.MaxHealth, 1), 0, 1)
+            if targetHpFill then
+                targetHpFill.Size = UDim2.new(ratio, 0, 1, 0)
+                targetHpFill.BackgroundColor3 = ratio > 0.7 and Color3.fromRGB(0, 255, 100)
+                    or (ratio > 0.3 and Color3.fromRGB(255, 165, 0) or Color3.fromRGB(255, 0, 0))
+            end
+            if targetHpText then
+                targetHpText.Text = string.format("%d / %d", math.floor(humanoid.Health), math.floor(humanoid.MaxHealth))
+            end
+        end
     else
         lockedTarget = getClosestToScreenCenter()
+        if not lockedTarget then
+            removeCamlockHighlight()
+            CamlockTargetGui.Enabled = false
+        end
     end
 end)
 
 --==================================================
--- MOVEMENT: TP WALK
+-- AIM: COUNTER (BACK-STAB LOCK)
+--==================================================
+local CounterEnabled = false
+local CounterKey = Enum.KeyCode.C
+local counterTarget = nil
+local CounterTargetMode = "screen" -- "screen" или "nearest"
+local CounterDistance = 3.5
+local CounterHeightOffset = 0
+
+local CounterHighlight = nil
+local CounterAura = nil
+local counterDiedConn = nil
+local counterToken = 0
+
+local CounterFloat = createFloatButton({
+    Name = "CounterFloat",
+    Text = "CNT",
+    Flag = "pos_counter_btn",
+    Position = UDim2.new(0.82, 0, 0.68, 0),
+    Color = Color3.fromRGB(255, 60, 60),
+    Visible = false,
+})
+
+local function pickCounterTarget()
+    if CounterTargetMode == "nearest" then
+        return getNearestByDistance()
+    else
+        return getClosestToScreenCenter()
+    end
+end
+
+local function destroyCounterVisuals()
+    if CounterHighlight then
+        pcall(function() CounterHighlight:Destroy() end)
+        CounterHighlight = nil
+    end
+    if CounterAura then
+        pcall(function() CounterAura:Destroy() end)
+        CounterAura = nil
+    end
+end
+
+local function cleanupCounter(syncUI)
+    counterToken += 1
+    CounterEnabled = false
+    counterTarget = nil
+    if counterDiedConn then
+        counterDiedConn:Disconnect()
+        counterDiedConn = nil
+    end
+    destroyCounterVisuals()
+    if CounterFloat and CounterFloat.SetActive then
+        CounterFloat:SetActive(false)
+    end
+    if syncUI ~= false then
+        safeSetRef(UIRefs.CounterToggle, false)
+    end
+end
+
+local function createCounterHighlight(character)
+    if CounterHighlight then
+        pcall(function() CounterHighlight:Destroy() end)
+        CounterHighlight = nil
+    end
+    if not character or not character.Parent then return end
+
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "CounterHighlight"
+    highlight.Adornee = character
+    highlight.FillColor = Color3.fromRGB(255, 0, 0)
+    highlight.OutlineColor = Color3.fromRGB(255, 0, 0)
+    highlight.FillTransparency = 0.5
+    highlight.OutlineTransparency = 0
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.Parent = character
+    CounterHighlight = highlight
+end
+
+local function createCounterAura(character)
+    if CounterAura then
+        pcall(function() CounterAura:Destroy() end)
+        CounterAura = nil
+    end
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+
+    local auraFolder = Instance.new("Folder")
+    auraFolder.Name = "CounterAura"
+    auraFolder.Parent = root
+
+    local auraColor = Color3.fromRGB(255, 50, 50)
+    local radius = 2.6
+    local angles = {0, math.pi * 0.5, math.pi, math.pi * 1.5}
+
+    local a0 = Instance.new("Attachment")
+    a0.Position = Vector3.new(0, -1.6, 0)
+    a0.Parent = root
+
+    local a1 = Instance.new("Attachment")
+    a1.Position = Vector3.new(0, 2.2, 0)
+    a1.Parent = root
+
+    for _, angle in ipairs(angles) do
+        local attStart = Instance.new("Attachment")
+        attStart.Position = Vector3.new(math.cos(angle) * radius, -1.4, math.sin(angle) * radius)
+        attStart.Parent = root
+
+        local attEnd = Instance.new("Attachment")
+        attEnd.Position = Vector3.new(math.cos(angle + 0.6) * radius, 2.0, math.sin(angle + 0.6) * radius)
+        attEnd.Parent = root
+
+        local beam = Instance.new("Beam")
+        beam.Attachment0 = attStart
+        beam.Attachment1 = attEnd
+        beam.Texture = "rbxassetid://446111271"
+        beam.TextureSpeed = 3.5
+        beam.TextureLength = 2
+        beam.Color = ColorSequence.new(auraColor)
+        beam.LightEmission = 1
+        beam.Width0 = 0.55
+        beam.Width1 = 0.15
+        beam.FaceCamera = true
+        beam.Parent = auraFolder
+
+        local attMarker = Instance.new("Folder")
+        attMarker.Name = "CounterAuraRefs"
+        attMarker:SetAttribute("StartId", attStart:GetDebugId())
+        attMarker.Parent = auraFolder
+
+        -- Храним ссылки через ValueBase для надёжной очистки при Destroy()
+        local refStart = Instance.new("ObjectValue")
+        refStart.Value = attStart
+        refStart.Parent = auraFolder
+
+        local refEnd = Instance.new("ObjectValue")
+        refEnd.Value = attEnd
+        refEnd.Parent = auraFolder
+    end
+
+    auraFolder.Destroying:Connect(function()
+        for _, child in ipairs(auraFolder:GetChildren()) do
+            if child:IsA("ObjectValue") and child.Value then
+                pcall(function() child.Value:Destroy() end)
+            end
+        end
+    end)
+
+    CounterAura = auraFolder
+end
+
+local function spawnCounterDeathEffect(position)
+    if not position then return end
+
+    local pillar = Instance.new("Part")
+    pillar.Name = "CounterDeathPillar"
+    pillar.Size = Vector3.new(1, 12, 1)
+    pillar.Position = position
+    pillar.Color = Color3.fromRGB(255, 0, 0)
+    pillar.Material = Enum.Material.Neon
+    pillar.Transparency = 0.4
+    pillar.Anchored = true
+    pillar.CanCollide = false
+    pillar.CanTouch = false
+    pillar.CanQuery = false
+    pillar.CastShadow = false
+    pillar.Parent = workspace
+
+    local attBottom = Instance.new("Attachment")
+    attBottom.Position = Vector3.new(0, -6, 0)
+    attBottom.Parent = pillar
+
+    local attTop = Instance.new("Attachment")
+    attTop.Position = Vector3.new(0, 6, 0)
+    attTop.Parent = pillar
+
+    local beam = Instance.new("Beam")
+    beam.Attachment0 = attBottom
+    beam.Attachment1 = attTop
+    beam.Texture = "rbxassetid://446111271"
+    beam.TextureSpeed = 4
+    beam.Color = ColorSequence.new(Color3.fromRGB(255, 50, 50))
+    beam.LightEmission = 1
+    beam.Width0 = 2.4
+    beam.Width1 = 0.8
+    beam.FaceCamera = true
+    beam.Parent = pillar
+
+    task.delay(1.75, function()
+        if pillar and pillar.Parent then
+            pillar:Destroy()
+        end
+    end)
+end
+
+local function bindCounterTargetDeath(target)
+    if counterDiedConn then
+        counterDiedConn:Disconnect()
+        counterDiedConn = nil
+    end
+    local char = target and target.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not hum then return end
+
+    local expectedToken = counterToken
+    counterDiedConn = hum.Died:Connect(function()
+        if counterToken ~= expectedToken or counterTarget ~= target then return end
+        local root = char:FindFirstChild("HumanoidRootPart")
+        local deathPos = root and root.Position or char:GetPivot().Position
+        spawnCounterDeathEffect(deathPos)
+        cleanupCounter(true)
+    end)
+end
+
+local function setCounterState(state)
+    local enable = state and true or false
+    if not enable then
+        cleanupCounter(true)
+        return
+    end
+
+    local target = pickCounterTarget()
+    if not target or not target.Character then
+        cleanupCounter(true)
+        return
+    end
+
+    local hum = target.Character:FindFirstChildOfClass("Humanoid")
+    local root = target.Character:FindFirstChild("HumanoidRootPart")
+    if not hum or hum.Health <= 0 or not root then
+        cleanupCounter(true)
+        return
+    end
+
+    counterToken += 1
+    CounterEnabled = true
+    counterTarget = target
+    createCounterHighlight(target.Character)
+    createCounterAura(LocalPlayer.Character)
+    bindCounterTargetDeath(target)
+    if CounterFloat and CounterFloat.SetActive then
+        CounterFloat:SetActive(CounterEnabled)
+    end
+    safeSetRef(UIRefs.CounterToggle, true)
+end
+
+CounterFloat.Button.MouseButton1Click:Connect(function()
+    if CounterFloat:WasDragged() then return end
+    setCounterState(not CounterEnabled)
+end)
+
+RunService.RenderStepped:Connect(function()
+    if not CounterEnabled then return end
+
+    if not counterTarget or not counterTarget.Parent then
+        cleanupCounter(true)
+        return
+    end
+
+    local targetChar = counterTarget.Character
+    local targetHum = targetChar and targetChar:FindFirstChildOfClass("Humanoid")
+    local targetRoot = targetChar and targetChar:FindFirstChild("HumanoidRootPart")
+    if not targetChar or not targetHum or targetHum.Health <= 0 or not targetRoot then
+        cleanupCounter(true)
+        return
+    end
+
+    if CounterHighlight and CounterHighlight.Adornee ~= targetChar then
+        createCounterHighlight(targetChar)
+    end
+
+    local myChar = LocalPlayer.Character
+    local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+    if myChar and myRoot then
+        local backDir = -targetRoot.CFrame.LookVector
+        local backPos = targetRoot.Position + backDir * CounterDistance + Vector3.new(0, CounterHeightOffset, 0)
+        local lookCF = CFrame.lookAt(backPos, targetRoot.Position)
+        myRoot.CFrame = myRoot.CFrame:Lerp(lookCF, 0.4)
+    end
+end)
+
+Players.PlayerRemoving:Connect(function(player)
+    if player == lockedTarget then
+        removeCamlockHighlight()
+        CamlockTargetGui.Enabled = false
+        lockedTarget = nil
+    end
+    if player == counterTarget then
+        cleanupCounter(true)
+    end
+    if ESPObjects[player] then
+        for _, obj in pairs(ESPObjects[player]) do
+            pcall(function() obj:Remove() end)
+        end
+        ESPObjects[player] = nil
+    end
+    if Highlights[player] then
+        Highlights[player]:Destroy()
+        Highlights[player] = nil
+    end
+end)
+
+--==================================================
+-- MOVEMENT: TP WALK (SANDEVISTAN VISUALS)
 --==================================================
 local TPWalkEnabled = false
 local TPWalkKey = Enum.KeyCode.T
 local TPWalkDistance = 6
 local TPWalkCooldown = 0.14
 local lastTPWalkTime = 0
+
+local CLONE_FADE_TIME = 0.2
+local CLONE_LIFETIME = 1.5
+local MAX_ACTIVE_CLONES = 12
+local activeClones = {}
+local cloneSpawning = false
+
+local colorCorrection = Instance.new("ColorCorrectionEffect")
+colorCorrection.Name = "SandevistanEffect"
+colorCorrection.Parent = Lighting
+
+local sound = Instance.new("Sound")
+sound.Name = "SandevistanSound"
+sound.SoundId = "rbxassetid://130840290979991"
+sound.Volume = 1
+sound.Looped = false
+sound.Parent = workspace
+
+local colorSequence = {
+    Color3.fromRGB(75, 255, 33),
+    Color3.fromRGB(0, 240, 255),
+    Color3.fromRGB(244, 213, 253),
+    Color3.fromRGB(119, 34, 137),
+    Color3.fromRGB(248, 230, 2),
+}
+
+local effectColors = {
+    Active = { Contrast = 0.5, Saturation = 0.25, TintColor = Color3.fromRGB(85, 255, 127) },
+    Inactive = { Contrast = 0, Saturation = 0, TintColor = Color3.new(1, 1, 1) },
+}
+
+local function setVisuals(active)
+    TweenService:Create(
+        colorCorrection,
+        TweenInfo.new(0.4),
+        effectColors[active and "Active" or "Inactive"]
+    ):Play()
+end
+
+local function createClone(character, originCFrame)
+    local char = character or LocalPlayer.Character
+    if not char then return end
+    local root = char:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+
+    char.Archivable = true
+    local ok, clone = pcall(function()
+        return char:Clone()
+    end)
+    if not ok or not clone then return end
+
+    clone.Name = "SandevistanClone"
+    clone.Parent = workspace
+
+    local targetCF = (originCFrame or root.CFrame) * CFrame.new(0, 1.5, 0)
+    -- TODO: проверить в Delta, не даёт ли SetPrimaryPartCFrame смещение относительно PivotTo на кастомных ригах
+    if clone.PrimaryPart then
+        clone:SetPrimaryPartCFrame(targetCF)
+    else
+        clone:PivotTo(targetCF)
+    end
+
+    local humanoidClone = clone:FindFirstChildOfClass("Humanoid")
+    if humanoidClone then humanoidClone:Destroy() end
+
+    for _, obj in ipairs(clone:GetDescendants()) do
+        if obj:IsA("BasePart") then
+            obj.Anchored = true
+            obj.CanCollide = false
+            obj.CanTouch = false
+            obj.CanQuery = false
+            obj.Massless = true
+            obj.CastShadow = false
+            obj.Transparency = 0.93
+            obj.Material = Enum.Material.ForceField
+            obj.Color = Color3.fromRGB(0, 200, 255)
+        elseif obj:IsA("Decal") then
+            obj.Transparency = 1
+        end
+    end
+
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "CloneHighlight"
+    highlight.FillColor = colorSequence[1]
+    highlight.OutlineColor = colorSequence[1]
+    highlight.FillTransparency = 1
+    highlight.OutlineTransparency = 0
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.Adornee = clone
+    highlight.Parent = clone
+
+    local index = 1
+    local cycleDuration = 4.2 / #colorSequence
+    local function cycleColor()
+        while clone and clone.Parent and highlight and highlight.Parent do
+            index = index % #colorSequence + 1
+            local tween = TweenService:Create(highlight, TweenInfo.new(cycleDuration), {
+                FillColor = colorSequence[index],
+                OutlineColor = colorSequence[index],
+            })
+            highlight.FillTransparency = 1
+            highlight.OutlineTransparency = 0
+            tween:Play()
+            tween.Completed:Wait()
+        end
+    end
+
+    task.spawn(cycleColor)
+    table.insert(activeClones, { clone = clone, highlight = highlight })
+
+    while #activeClones > MAX_ACTIVE_CLONES do
+        local oldest = table.remove(activeClones, 1)
+        if oldest then
+            local oldClone = oldest.clone or oldest
+            local oldHighlight = oldest.highlight
+            if oldClone and oldClone.Parent then
+                oldClone:Destroy()
+            end
+            if oldHighlight and oldHighlight.Parent then
+                oldHighlight:Destroy()
+            end
+        end
+    end
+
+    task.delay(CLONE_LIFETIME, function()
+        for i, data in ipairs(activeClones) do
+            if data.clone == clone or data == clone then
+                table.remove(activeClones, i)
+                break
+            end
+        end
+        if clone and clone.Parent then
+            clone:Destroy()
+        end
+        if highlight and highlight.Parent then
+            highlight:Destroy()
+        end
+    end)
+end
+
+local function cleanupClones(immediate)
+    for _, data in ipairs(activeClones) do
+        local clone = data.clone or data
+        local highlight = data.highlight
+        if clone and clone.Parent then clone:Destroy() end
+        if highlight and highlight.Parent then highlight:Destroy() end
+    end
+    activeClones = {}
+end
 
 local TPFloat = createFloatButton({
     Name = "TPFloat",
@@ -552,14 +1199,39 @@ local TPFloat = createFloatButton({
 
 local function setTPWalkState(state)
     TPWalkEnabled = state and true or false
+    cloneSpawning = TPWalkEnabled
     if TPFloat.SetActive then TPFloat:SetActive(TPWalkEnabled) end
     safeSetRef(UIRefs.TPWalkToggle, TPWalkEnabled)
+    setVisuals(TPWalkEnabled)
+
+    if TPWalkEnabled then
+        pcall(function() sound:Play() end)
+    else
+        cleanupClones(false)
+    end
 end
 
 TPFloat.Button.MouseButton1Click:Connect(function()
     if TPFloat:WasDragged() then return end
     setTPWalkState(not TPWalkEnabled)
 end)
+
+local walkAnimObj = nil
+
+local function playWalkAnimation(character)
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    local animator = humanoid and humanoid:FindFirstChildOfClass("Animator")
+    if not animator then return end
+    if not walkAnimObj then
+        walkAnimObj = Instance.new("Animation")
+        walkAnimObj.AnimationId = "rbxassetid://507767714"
+    end
+    local track = animator:LoadAnimation(walkAnimObj)
+    track:Play()
+    task.delay(math.max(TPWalkCooldown, 0.1), function()
+        if track then track:Stop() end
+    end)
+end
 
 local function performBlinkStep(humanoid, hrp)
     local moveDir = humanoid.MoveDirection
@@ -568,7 +1240,8 @@ local function performBlinkStep(humanoid, hrp)
     if flatDir.Magnitude < 0.01 then return end
     flatDir = flatDir.Unit
 
-    local origin = hrp.Position
+    local originCFrame = hrp.CFrame
+    local origin = originCFrame.Position
     local targetPos = origin + flatDir * TPWalkDistance
     local params = RaycastParams.new()
     params.FilterType = Enum.RaycastFilterType.Exclude
@@ -585,13 +1258,21 @@ local function performBlinkStep(humanoid, hrp)
     end
 
     local character = LocalPlayer.Character
+    if not character then return end
+
+    if cloneSpawning then
+        createClone(character, originCFrame)
+    end
+
     local newCF = CFrame.new(targetPos, targetPos + hrp.CFrame.LookVector)
     hrp.AssemblyLinearVelocity = Vector3.new(0, hrp.AssemblyLinearVelocity.Y, 0)
-    if character and character.PrimaryPart then
+    if character.PrimaryPart then
         character:PivotTo(newCF)
     else
         hrp.CFrame = newCF
     end
+
+    playWalkAnimation(character)
 end
 
 RunService.Heartbeat:Connect(function()
@@ -625,10 +1306,116 @@ local Fly = {
     OriginalCollisions = {},
 }
 
+local FlyKey = Enum.KeyCode.V
+local FlyAnimationId = "rbxassetid://17124061663" -- анимация полёта (можно заменить на другой ID)
+local flyAnimTrack = nil
 local FlyPanelGui
 local FlyFloat
 local heldFlyInputs = {}
 local flyRespawnConn = nil
+
+local FlyEffects = nil
+local FlyColorCorrection = nil
+local FlyTrail = nil
+
+local function removeFlyEffects()
+    if FlyEffects then
+        pcall(function() FlyEffects:Destroy() end)
+        FlyEffects = nil
+    end
+    if FlyColorCorrection then
+        pcall(function() FlyColorCorrection:Destroy() end)
+        FlyColorCorrection = nil
+    end
+    if FlyTrail then
+        pcall(function() FlyTrail:Destroy() end)
+        FlyTrail = nil
+    end
+end
+
+local function createFlyEffects(character)
+    removeFlyEffects()
+    if not character then return end
+    local root = character:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+
+    -- Цветокоррекция (лёгкий сине-голубой оттенок)
+    FlyColorCorrection = Instance.new("ColorCorrectionEffect")
+    FlyColorCorrection.Name = "FlyColorCorrection"
+    FlyColorCorrection.TintColor = Color3.fromRGB(160, 220, 255)
+    FlyColorCorrection.Contrast = 0.2
+    FlyColorCorrection.Saturation = 0.3
+    FlyColorCorrection.Brightness = 0.05
+    FlyColorCorrection.Parent = Lighting
+
+    -- Папка для эффектов
+    local folder = Instance.new("Folder")
+    folder.Name = "FlyEffects"
+    folder.Parent = root
+    FlyEffects = folder
+
+    -- Кольца скорости (Beam между двумя Attachment)
+    local ringColor = Color3.fromRGB(0, 220, 255)
+    for i = 1, 3 do
+        local attA = Instance.new("Attachment")
+        attA.Name = "FlyRingA" .. i
+        attA.Position = Vector3.new(0, -1 + i * 0.7, 0)
+        attA.Parent = root
+
+        local attB = Instance.new("Attachment")
+        attB.Name = "FlyRingB" .. i
+        attB.Position = Vector3.new(0.1, -1 + i * 0.7, 0)
+        attB.Parent = root
+
+        local beam = Instance.new("Beam")
+        beam.Name = "FlySpeedRing" .. i
+        beam.Attachment0 = attA
+        beam.Attachment1 = attB
+        beam.Color = ColorSequence.new(ringColor)
+        beam.LightEmission = 1
+        beam.LightInfluence = 0
+        beam.FaceCamera = true
+        beam.Width0 = 1.2
+        beam.Width1 = 1.2
+        beam.Transparency = NumberSequence.new(0.3)
+        beam.Texture = "rbxassetid://446111271"
+        beam.TextureLength = 3
+        beam.TextureSpeed = 5
+        beam.Parent = folder
+    end
+
+    -- Шлейф (Trail) на HumanoidRootPart
+    local trailAtt0 = Instance.new("Attachment")
+    trailAtt0.Name = "FlyTrailAtt0"
+    trailAtt0.Position = Vector3.new(0, 0, 0)
+    trailAtt0.Parent = root
+
+    local trailAtt1 = Instance.new("Attachment")
+    trailAtt1.Name = "FlyTrailAtt1"
+    trailAtt1.Position = Vector3.new(0, 1, 0)
+    trailAtt1.Parent = root
+
+    FlyTrail = Instance.new("Trail")
+    FlyTrail.Name = "FlyTrail"
+    FlyTrail.Attachment0 = trailAtt0
+    FlyTrail.Attachment1 = trailAtt1
+    FlyTrail.Lifetime = 0.5
+    FlyTrail.LightEmission = 1
+    FlyTrail.Color = ColorSequence.new(Color3.fromRGB(0, 220, 255))
+    FlyTrail.Transparency = NumberSequence.new(0.3)
+    FlyTrail.Parent = folder
+
+    -- Подсветка персонажа (лёгкая)
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "FlyHighlight"
+    highlight.Adornee = character
+    highlight.FillColor = Color3.fromRGB(0, 220, 255)
+    highlight.OutlineColor = Color3.fromRGB(0, 220, 255)
+    highlight.FillTransparency = 0.85
+    highlight.OutlineTransparency = 0.2
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.Parent = folder
+end
 
 local function FlyGetCharacter()
     local character = LocalPlayer.Character
@@ -670,8 +1457,13 @@ local function FlyStop()
     if Fly.Connection then Fly.Connection:Disconnect(); Fly.Connection = nil end
     if Fly.InputBegan then Fly.InputBegan:Disconnect(); Fly.InputBegan = nil end
     if Fly.InputEnded then Fly.InputEnded:Disconnect(); Fly.InputEnded = nil end
+    if flyAnimTrack then
+        pcall(function() flyAnimTrack:Stop() end)
+        flyAnimTrack = nil
+    end
     if Fly.BodyVelocity then Fly.BodyVelocity:Destroy(); Fly.BodyVelocity = nil end
     if Fly.BodyGyro then Fly.BodyGyro:Destroy(); Fly.BodyGyro = nil end
+    removeFlyEffects()
     Fly.Up, Fly.Down = false, false
     if FlyPanelGui then FlyPanelGui.Enabled = false end
     if Fly.Noclip then FlySetNoclip(false) end
@@ -707,6 +1499,29 @@ local function FlyStart()
     Fly.BodyGyro.CFrame = root.CFrame
     Fly.BodyGyro.Parent = root
 
+    local animHumanoid = character:FindFirstChildOfClass("Humanoid")
+    local animator = animHumanoid and animHumanoid:FindFirstChildOfClass("Animator")
+    if animator then
+        -- Остановить все текущие анимации, чтобы не мешали
+        for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+            pcall(function() track:Stop() end)
+        end
+        local flyAnim = Instance.new("Animation")
+        flyAnim.AnimationId = FlyAnimationId
+        local ok, loadedTrack = pcall(function()
+            return animator:LoadAnimation(flyAnim)
+        end)
+        if ok and loadedTrack then
+            flyAnimTrack = loadedTrack
+            flyAnimTrack.Looped = true
+            -- TODO: проверить в Delta, не сбрасывает ли Animate-скрипт игры Action4 при движении
+            flyAnimTrack.Priority = Enum.AnimationPriority.Action4
+            pcall(function() flyAnimTrack:Play() end)
+        end
+    end
+
+    createFlyEffects(character)
+
     Fly.InputBegan = UserInputService.InputBegan:Connect(function(input, processed)
         if processed then return end
         if input.KeyCode == Enum.KeyCode.Space or input.KeyCode == Enum.KeyCode.E then
@@ -733,6 +1548,10 @@ local function FlyStart()
             return
         end
 
+        if flyAnimTrack and not flyAnimTrack.IsPlaying then
+            pcall(function() flyAnimTrack:Play() end)
+        end
+
         local camera = workspace.CurrentCamera
         if not camera then return end
 
@@ -751,6 +1570,11 @@ local function FlyStart()
             + Vector3.new(0, vertical * Fly.VerticalSpeed, 0)
 
         Fly.BodyVelocity.Velocity = velocity
+
+        if FlyTrail and FlyTrail.Parent then
+            local speedRatio = velocity.Magnitude / math.max(Fly.Speed, 1)
+            FlyTrail.Transparency = NumberSequence.new(math.clamp(0.5 - speedRatio * 0.3, 0.05, 0.6))
+        end
 
         local flatLook = Vector3.new(camera.CFrame.LookVector.X, 0, camera.CFrame.LookVector.Z)
         if flatLook.Magnitude < 0.01 then
@@ -876,18 +1700,50 @@ UserInputService.InputEnded:Connect(function(input)
     end
 end)
 
-LocalPlayer.CharacterAdded:Connect(function()
+LocalPlayer.CharacterAdded:Connect(function(character)
+    flyAnimTrack = nil
     if Fly.Enabled then FlyStop() end
     if FlyPanelGui then FlyPanelGui.Enabled = false end
     table.clear(heldFlyInputs)
     Fly.Up, Fly.Down = false, false
     table.clear(Fly.OriginalCollisions)
+    if Fly.Enabled then
+        createFlyEffects(character)
+    else
+        removeFlyEffects()
+    end
+    if TPWalkEnabled then
+        cleanupClones(true)
+    end
+    if CounterEnabled then
+        if counterTarget and counterTarget.Parent then
+            createCounterAura(character)
+        else
+            cleanupCounter(true)
+        end
+    end
+    if CamlockEnabled then
+        local newTarget = getClosestToScreenCenter()
+        if newTarget and newTarget.Character then
+            lockedTarget = newTarget
+            createCamlockHighlight(newTarget.Character)
+            CamlockTargetGui.Enabled = true
+            local targetNameLabel = CamlockTargetFrame:FindFirstChild("Name")
+            local targetAvatarLabel = CamlockTargetFrame:FindFirstChild("Avatar")
+            if targetNameLabel then targetNameLabel.Text = newTarget.Name end
+            if targetAvatarLabel then
+                targetAvatarLabel.Image = "rbxthumb://type=AvatarHeadShot&id=" .. tostring(newTarget.UserId) .. "&w=150&h=150"
+            end
+        else
+            setCamlockState(false)
+        end
+    end
 end)
 
 --==================================================
 -- UI: MAIN
 --==================================================
-Tab_Main:AddSection("Hitbox Features")
+safeAddSection(Tab_Main, "Hitbox")
 UIRefs.HitboxToggle = Tab_Main:AddToggle({
     Title = "Включить Хитбокс",
     Flag = "hitbox_enabled",
@@ -907,26 +1763,12 @@ UIRefs.HitboxSlider = Tab_Main:AddSlider({
 --==================================================
 -- UI: MOVEMENT
 --==================================================
-Tab_Movement:AddSection("TP Walk")
+safeAddSection(Tab_Movement, "TP Walk")
 UIRefs.TPWalkToggle = Tab_Movement:AddToggle({
     Title = "Включить TP Walk",
     Flag = "tpwalk_enabled",
     Default = false,
     Callback = function(value) setTPWalkState(value) end,
-})
-UIRefs.TPMobileToggle = Tab_Movement:AddToggle({
-    Title = "Мобильная кнопка TP",
-    Flag = "tpwalk_mobile_btn",
-    Default = false,
-    Callback = function(value) TPFloat:SetVisible(value) end,
-})
-Tab_Movement:AddKeybind({
-    Title = "Бинд TP Walk",
-    Flag = "tpwalk_key",
-    Default = TPWalkKey,
-    Callback = function(key)
-        if typeof(key) == "EnumItem" then TPWalkKey = key end
-    end,
 })
 UIRefs.TPDistanceSlider = Tab_Movement:AddSlider({
     Title = "Дистанция шага",
@@ -947,18 +1789,12 @@ UIRefs.TPCooldownSlider = Tab_Movement:AddSlider({
     Callback = function(value) TPWalkCooldown = value end,
 })
 
-Tab_Movement:AddSection("Fly")
+safeAddSection(Tab_Movement, "Fly")
 UIRefs.FlyToggle = Tab_Movement:AddToggle({
     Title = "Включить Fly",
     Flag = "fly_enabled",
     Default = false,
     Callback = function(value) FlySetState(value) end,
-})
-UIRefs.FlyMobileToggle = Tab_Movement:AddToggle({
-    Title = "Мобильная кнопка Fly",
-    Flag = "fly_mobile_btn",
-    Default = false,
-    Callback = function(value) FlyFloat:SetVisible(value) end,
 })
 UIRefs.FlySpeed = Tab_Movement:AddSlider({
     Title = "Скорость Fly",
@@ -994,32 +1830,50 @@ UIRefs.FlyNoclip = Tab_Movement:AddToggle({
 --==================================================
 -- UI: AIM
 --==================================================
-Tab_Aim:AddSection("Camlock")
+safeAddSection(Tab_Aim, "Camlock")
 UIRefs.AimToggle = Tab_Aim:AddToggle({
     Title = "CAMLOCK",
     Flag = "camlock_enabled",
     Default = false,
     Callback = function(value) setCamlockState(value) end,
 })
-UIRefs.AimMobileToggle = Tab_Aim:AddToggle({
-    Title = "Мобильная кнопка AIM",
-    Flag = "camlock_mobile_btn",
+
+safeAddSection(Tab_Aim, "Counter")
+UIRefs.CounterToggle = Tab_Aim:AddToggle({
+    Title = "Counter",
+    Flag = "counter_enabled",
     Default = false,
-    Callback = function(value) AimFloat:SetVisible(value) end,
+    Callback = function(value) setCounterState(value) end,
 })
-Tab_Aim:AddKeybind({
-    Title = "Бинд Camlock",
-    Flag = "camlock_key",
-    Default = CamlockKey,
-    Callback = function(key)
-        if typeof(key) == "EnumItem" then CamlockKey = key end
-    end,
-})
+if type(Tab_Aim.AddDropdown) == "function" then
+    UIRefs.CounterTargetMode = Tab_Aim:AddDropdown({
+        Title = "Выбор цели Counter",
+        Flag = "counter_target_mode",
+        Default = "Ближе к центру экрана",
+        Options = {"Ближе к центру экрана", "Ближайший по дистанции"},
+        Callback = function(value)
+            if value == "Ближайший по дистанции" then
+                CounterTargetMode = "nearest"
+            else
+                CounterTargetMode = "screen"
+            end
+        end,
+    })
+else
+    UIRefs.CounterNearestToggle = Tab_Aim:AddToggle({
+        Title = "Цель: ближайший по дистанции (вместо центра экрана)",
+        Flag = "counter_nearest_mode",
+        Default = false,
+        Callback = function(value)
+            CounterTargetMode = value and "nearest" or "screen"
+        end,
+    })
+end
 
 --==================================================
 -- UI: ESP
 --==================================================
-Tab_ESP:AddSection("ESP Global")
+safeAddSection(Tab_ESP, "ESP Global")
 UIRefs.ESPEnabled = Tab_ESP:AddToggle({
     Title = "ESP Включить",
     Flag = "esp_enabled",
@@ -1027,7 +1881,7 @@ UIRefs.ESPEnabled = Tab_ESP:AddToggle({
     Callback = function(value) ESP.Enabled = value end,
 })
 
-Tab_ESP:AddSection("Визуальные элементы")
+safeAddSection(Tab_ESP, "Visuals")
 UIRefs.ESPOutline = Tab_ESP:AddToggle({
     Title = "ESP Обводка",
     Flag = "esp_outline",
@@ -1053,7 +1907,7 @@ UIRefs.ESPHealth = Tab_ESP:AddToggle({
     Callback = function(value) ESP.ShowHealth = value end,
 })
 
-Tab_ESP:AddSection("Отображение Информации")
+safeAddSection(Tab_ESP, "Info")
 UIRefs.ESPNames = Tab_ESP:AddToggle({
     Title = "Имена Игроков",
     Flag = "esp_names",
@@ -1085,7 +1939,7 @@ UIRefs.ESPTeamColor = Tab_ESP:AddToggle({
     Callback = function(value) ESP.UseTeamColor = value end,
 })
 
-Tab_ESP:AddSection("Проверка видимости")
+safeAddSection(Tab_ESP, "Visibility")
 UIRefs.ESPVisibleCheck = Tab_ESP:AddToggle({
     Title = "Visible Check (только видимые)",
     Flag = "esp_visible_check",
@@ -1100,14 +1954,93 @@ UIRefs.ESPColorByVisibility = Tab_ESP:AddToggle({
 })
 
 --==================================================
+-- UI: BINDS
+--==================================================
+if BindsIsSeparateTab then
+    safeAddSection(Tab_Binds, "Клавиши")
+end
+local BindTargetTab = Tab_Binds or Tab_Movement
+if BindTargetTab and type(BindTargetTab.AddKeybind) == "function" then
+    BindTargetTab:AddKeybind({
+        Title = "Бинд TP Walk",
+        Flag = "tpwalk_key",
+        Default = TPWalkKey,
+        Callback = function(key)
+            if typeof(key) == "EnumItem" then TPWalkKey = key end
+        end,
+    })
+    BindTargetTab:AddKeybind({
+        Title = "Бинд Camlock",
+        Flag = "camlock_key",
+        Default = CamlockKey,
+        Callback = function(key)
+            if typeof(key) == "EnumItem" then CamlockKey = key end
+        end,
+    })
+    BindTargetTab:AddKeybind({
+        Title = "Бинд Counter",
+        Flag = "counter_key",
+        Default = CounterKey,
+        Callback = function(key)
+            if typeof(key) == "EnumItem" then CounterKey = key end
+        end,
+    })
+    UIRefs.FlyKeybind = BindTargetTab:AddKeybind({
+        Title = "Бинд Fly",
+        Flag = "fly_key",
+        Default = FlyKey,
+        Callback = function(key)
+            if typeof(key) == "EnumItem" then FlyKey = key end
+        end,
+    })
+end
+
+--==================================================
+-- UI: MOBILE
+--==================================================
+safeAddSection(Tab_Mobile, "Кнопки на экране")
+UIRefs.TPMobileToggle = Tab_Mobile:AddToggle({
+    Title = "Мобильная кнопка TP",
+    Flag = "tpwalk_mobile_btn",
+    Default = false,
+    Callback = function(value) TPFloat:SetVisible(value) end,
+})
+UIRefs.FlyMobileToggle = Tab_Mobile:AddToggle({
+    Title = "Мобильная кнопка Fly",
+    Flag = "fly_mobile_btn",
+    Default = false,
+    Callback = function(value) FlyFloat:SetVisible(value) end,
+})
+UIRefs.AimMobileToggle = Tab_Mobile:AddToggle({
+    Title = "Мобильная кнопка AIM",
+    Flag = "camlock_mobile_btn",
+    Default = false,
+    Callback = function(value) AimFloat:SetVisible(value) end,
+})
+UIRefs.CounterMobileToggle = Tab_Mobile:AddToggle({
+    Title = "Мобильная кнопка Counter",
+    Flag = "counter_mobile_btn",
+    Default = false,
+    Callback = function(value)
+        if CounterFloat and CounterFloat.SetVisible then
+            CounterFloat:SetVisible(value)
+        end
+    end,
+})
+
+--==================================================
 -- INPUT: BINDS
 --==================================================
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
     if gameProcessed then return end
     if input.KeyCode == CamlockKey then
         setCamlockState(not CamlockEnabled)
+    elseif input.KeyCode == CounterKey then
+        setCounterState(not CounterEnabled)
     elseif input.KeyCode == TPWalkKey then
         setTPWalkState(not TPWalkEnabled)
+    elseif input.KeyCode == FlyKey then
+        FlySetState(not Fly.Enabled)
     end
 end)
 
@@ -1127,7 +2060,10 @@ local function SyncAllFromUI()
         return nil
     end
 
-    local value = read(UIRefs.HitboxSlider)
+    local value = read(UIRefs.FlyKeybind)
+    if typeof(value) == "EnumItem" then FlyKey = value end
+
+    value = read(UIRefs.HitboxSlider)
     if value ~= nil then HitboxPartSize = value end
     value = read(UIRefs.HitboxToggle)
     if value ~= nil then IsHitboxActive = value end
@@ -1159,6 +2095,22 @@ local function SyncAllFromUI()
     if value ~= nil then AimFloat:SetVisible(value) end
     value = read(UIRefs.AimToggle)
     if value ~= nil then setCamlockState(value) end
+
+    value = read(UIRefs.CounterMobileToggle)
+    if value ~= nil and CounterFloat and CounterFloat.SetVisible then
+        CounterFloat:SetVisible(value)
+    end
+    value = read(UIRefs.CounterTargetMode)
+    if value ~= nil then
+        CounterTargetMode = (value == "Ближайший по дистанции") and "nearest" or "screen"
+    else
+        value = read(UIRefs.CounterNearestToggle)
+        if value ~= nil then
+            CounterTargetMode = value and "nearest" or "screen"
+        end
+    end
+    value = read(UIRefs.CounterToggle)
+    if value ~= nil then setCounterState(value) end
 
     local map = {
         {UIRefs.ESPEnabled, "Enabled"},
